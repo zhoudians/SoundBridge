@@ -7,37 +7,65 @@ using System.Text.Json;
 
 namespace BTMix;
 
-public enum Link { Searching, NotPaired, Connected }
-public sealed record SenderState(Link Link, string Receiver = "", bool Enabled = false, double BufferMs = 0, int Lost = 0);
+/// <param name="Id">The device's own ID, or its address if it is too old to report one.</param>
+/// <param name="Enabled">The receiver wants this source.</param>
+/// <param name="Selected">This computer chose to send to it.</param>
+public sealed record ReceiverInfo(string Id, string Name, bool Enabled, bool Selected, double BufferMs, int Lost)
+{
+    public bool Sending => Enabled && Selected;
+}
 
-/// Finds a paired receiver and streams 48 kHz stereo Int16 to it.
+/// <param name="Receivers">Connected receivers, sorted by name.</param>
+/// <param name="Unpaired">Receivers that answered but do not know this computer yet.</param>
+public sealed record SenderState(IReadOnlyList<ReceiverInfo> Receivers, int Unpaired)
+{
+    public static readonly SenderState Empty = new([], 0);
+    public bool Equals(SenderState? o) => o is not null && Unpaired == o.Unpaired && Receivers.SequenceEqual(o.Receivers);
+    public override int GetHashCode() => HashCode.Combine(Unpaired, Receivers.Count);
+    public override string ToString() =>
+        $"receivers=[{string.Join(", ", Receivers.Select(r => $"{r.Name} ({r.Id}) enabled={r.Enabled} selected={r.Selected} buffer={r.BufferMs:0}ms lost={r.Lost}"))}] unpaired={Unpaired}";
+}
+
+/// Finds every paired receiver and streams 48 kHz stereo Int16 to each one that is selected.
+/// Every receiver gets its own session.
 public sealed class SenderClient : IDisposable
 {
-    sealed record Status(string name, bool enabled, double bufferMs, int lost);
-    sealed class Session(ulong id, AesGcm tx, AesGcm rx, IPEndPoint peer)
+    sealed record Status(string name, bool enabled, double bufferMs, int lost, string? id);
+    sealed class Session(ulong id, AesGcm tx, AesGcm rx)
     {
         public readonly ulong Id = id;
         public readonly AesGcm Tx = tx, Rx = rx;
-        public readonly IPEndPoint Peer = peer;
         public ulong Counter, LastStatus;
+    }
+
+    /// One address a receiver may be reached at.
+    sealed class Link(IPEndPoint peer)
+    {
+        public readonly IPEndPoint Peer = peer;
+        public ulong? Hello;
+        public Session? Session;
+        public Status? Status;
+        public long LastHeard, LastUnknown = long.MinValue / 2;
+        public ulong Frame;
+        public string Key => Status?.id ?? Peer.ToString();
     }
 
     readonly Pairing pairing;
     readonly Socket socket = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
     readonly CancellationTokenSource stop = new();
     readonly Lock gate = new();
-    readonly Dictionary<ulong, long> hellos = [];
+    readonly Dictionary<IPEndPoint, Link> links = [];
+    /// Addresses that turned out to reach a receiver already connected through another one.
+    readonly Dictionary<IPEndPoint, string> aliases = [];
     readonly byte[] pending = new byte[Wire.FramesPerPacket * 4];
-    Session? session;
-    Status? status;
-    SenderState state = new(Link.Searching);
-    long lastHeard, lastUnknown = long.MinValue / 2;
-    ulong frame;
+    HashSet<string> excluded = [];
+    SenderState state = SenderState.Empty;
     int filled, quiet;
 
     /// Raised on a worker thread.
     public event Action<SenderState>? StateChanged;
-    /// Optional fixed address for networks that block discovery.
+    /// Fixed addresses for networks that block discovery, separated by commas or spaces,
+    /// each optionally with a port: "192.168.1.5, 192.168.1.6:47801".
     public volatile string Host = "";
 
     public SenderClient(Pairing p)
@@ -51,7 +79,34 @@ public sealed class SenderClient : IDisposable
     public void Start()
     {
         _ = Task.Run(ReceiveLoop);
+        _ = Task.Run(PingLoop);
         _ = Task.Run(ConnectLoop);
+    }
+
+    /// Receivers (by <see cref="ReceiverInfo.Id"/>) that should get no audio. They stay connected and listed.
+    public void SetExcluded(IEnumerable<string> ids)
+    {
+        lock (gate) excluded = [.. ids];
+        Publish();
+    }
+
+    async Task PingLoop()
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            lock (gate)
+            {
+                var now = Environment.TickCount64;
+                foreach (var l in links.Values.ToList())
+                {
+                    if (l.Session == null) continue;
+                    if (now - l.LastHeard > 4000) Drop(l);  // its address may have changed; resolve again
+                    else Send(l, PacketType.Ping, Ping());
+                }
+            }
+            Publish();
+            try { await Task.Delay(1000, stop.Token); } catch (OperationCanceledException) { return; }
+        }
     }
 
     async Task ConnectLoop()
@@ -60,21 +115,20 @@ public sealed class SenderClient : IDisposable
         {
             try
             {
-                bool connected;
+                var targets = await Discovery.FindAsync(TimeSpan.FromSeconds(1), stop.Token);
+                foreach (var t in await ManualTargets(stop.Token)) targets.Add(t);
                 lock (gate)
                 {
-                    if (session != null && Environment.TickCount64 - lastHeard > 4000) { session = null; status = null; }
-                    connected = session != null;
-                    if (connected) Send(PacketType.Ping, JsonSerializer.SerializeToUtf8Bytes(new { name = pairing.Name }));
+                    foreach (var l in links.Values.Where(l => l.Session == null && !targets.Contains(l.Peer)).ToList()) Drop(l);
+                    var connected = links.Values.Where(l => l.Session != null && l.Status != null).Select(l => l.Key).ToHashSet();
+                    foreach (var t in targets)
+                    {
+                        if (links.TryGetValue(t, out var l) && l.Session != null) continue;
+                        if (aliases.TryGetValue(t, out var k) && connected.Contains(k)) continue;
+                        Hello(t);
+                    }
                 }
                 Publish();
-                if (connected) { await Task.Delay(1000, stop.Token); continue; }
-
-                var targets = await Discovery.FindAsync(TimeSpan.FromSeconds(1), stop.Token);
-                if (Host.Trim() is { Length: > 0 } h)
-                    try { foreach (var a in await Dns.GetHostAddressesAsync(h, AddressFamily.InterNetwork, stop.Token)) targets.Add(new(a, Wire.Port)); }
-                    catch (SocketException) { }
-                foreach (var t in targets) Hello(t);
                 await Task.Delay(300, stop.Token);
             }
             catch (OperationCanceledException) { return; }
@@ -82,18 +136,44 @@ public sealed class SenderClient : IDisposable
         }
     }
 
+    async Task<List<IPEndPoint>> ManualTargets(CancellationToken token)
+    {
+        var found = new List<IPEndPoint>();
+        foreach (var item in Host.Split([',', ' ', '，'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (IPEndPoint.TryParse(item, out var ep) && ep.AddressFamily == AddressFamily.InterNetwork)
+            {
+                found.Add(ep.Port == 0 ? new(ep.Address, Wire.Port) : ep);
+                continue;
+            }
+            var (host, port) = (item, Wire.Port);
+            if (item.LastIndexOf(':') is var i and > 0 && int.TryParse(item[(i + 1)..], out var p) && p is > 0 and < 65536)
+                (host, port) = (item[..i], p);
+            try { found.AddRange((await Dns.GetHostAddressesAsync(host, AddressFamily.InterNetwork, token)).Select(a => new IPEndPoint(a, port))); }
+            catch (SocketException) { }
+            catch (ArgumentException) { }
+        }
+        return found;
+    }
+
+    byte[] Ping() => JsonSerializer.SerializeToUtf8Bytes(new { name = pairing.Name });
+
+    void Drop(Link l)
+    {
+        if (links.TryGetValue(l.Peer, out var cur) && cur == l) links.Remove(l.Peer);
+        l.Session?.Tx.Dispose();
+        l.Session?.Rx.Dispose();
+        l.Session = null;
+    }
+
+    /// Call with the gate held.
     void Hello(IPEndPoint to)
     {
+        if (!links.TryGetValue(to, out var l)) links[to] = l = new(to);
         var id = Wire.Random64();
-        lock (gate)
-        {
-            var now = Environment.TickCount64;
-            foreach (var old in hellos.Where(x => now - x.Value > 5000).Select(x => x.Key).ToList()) hellos.Remove(old);
-            hellos[id] = now;
-        }
+        l.Hello = id;
         using var key = Wire.Key(pairing.Key, "btmix1 hello", id);
-        Transmit(Wire.Seal(new(PacketType.Hello, 0, pairing.Id, id, Wire.Random64()),
-            JsonSerializer.SerializeToUtf8Bytes(new { name = pairing.Name }), key), to);
+        Transmit(Wire.Seal(new(PacketType.Hello, 0, pairing.Id, id, Wire.Random64()), Ping(), key), to);
     }
 
     async Task ReceiveLoop()
@@ -104,41 +184,52 @@ public sealed class SenderClient : IDisposable
             try
             {
                 var r = await socket.ReceiveFromAsync(buffer, new IPEndPoint(IPAddress.Any, 0), stop.Token);
-                Handle(buffer.AsSpan(0, r.ReceivedBytes), (IPEndPoint)r.RemoteEndPoint);
+                Handle(buffer.AsSpan(0, r.ReceivedBytes));
             }
             catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException) { return; }
             catch (Exception e) when (e is SocketException or JsonException) { }
         }
     }
 
-    void Handle(ReadOnlySpan<byte> p, IPEndPoint from)
+    void Handle(ReadOnlySpan<byte> p)
     {
         if (Header.Parse(p) is not { } h || h.SenderId != pairing.Id) return;
         lock (gate)
         {
             switch (h.Type)
             {
-                case PacketType.UnknownSender when session == null && hellos.ContainsKey(h.SessionId):
-                    lastUnknown = Environment.TickCount64;
+                case PacketType.UnknownSender when Find(l => l.Session == null && l.Hello == h.SessionId) is { } l:
+                    l.LastUnknown = Environment.TickCount64;
                     break;
-                case PacketType.Welcome when session == null && hellos.ContainsKey(h.SessionId):
+                case PacketType.Welcome when Find(l => l.Session == null && l.Hello == h.SessionId) is { } l:
                     using (var k = Wire.Key(pairing.Key, "btmix1 welcome", h.SessionId))
                     {
                         if (Wire.Open(p, h, k) is not { Length: 8 } b) return;
                         var n = BinaryPrimitives.ReadUInt64BigEndian(b);
-                        session = new(h.SessionId, Wire.Key(pairing.Key, "btmix1 s2r", h.SessionId, n),
-                            Wire.Key(pairing.Key, "btmix1 r2s", h.SessionId, n), from);
+                        l.Session = new(h.SessionId, Wire.Key(pairing.Key, "btmix1 s2r", h.SessionId, n),
+                            Wire.Key(pairing.Key, "btmix1 r2s", h.SessionId, n));
                     }
-                    hellos.Clear();
-                    lastHeard = Environment.TickCount64;
-                    frame = 0; filled = 0; quiet = 0;
-                    Send(PacketType.Ping, JsonSerializer.SerializeToUtf8Bytes(new { name = pairing.Name }));
+                    l.Hello = null;
+                    l.LastHeard = Environment.TickCount64;
+                    l.LastUnknown = long.MinValue / 2;
+                    l.Frame = 0;
+                    Send(l, PacketType.Ping, Ping());
                     return;
-                case PacketType.Status when session is { } s && s.Id == h.SessionId && h.Counter > s.LastStatus:
-                    if (Wire.Open(p, h, s.Rx) is not { } body) return;
-                    s.LastStatus = h.Counter;
-                    lastHeard = Environment.TickCount64;
-                    status = JsonSerializer.Deserialize<Status>(body);
+                case PacketType.Status when Find(l => l.Session is { } s && s.Id == h.SessionId && h.Counter > s.LastStatus) is { } l:
+                    if (Wire.Open(p, h, l.Session!.Rx) is not { } body) return;
+                    l.Session.LastStatus = h.Counter;
+                    l.LastHeard = Environment.TickCount64;
+                    l.Status = JsonSerializer.Deserialize<Status>(body);
+                    // A receiver keeps one session per sender, so it just dropped any other link to it.
+                    if (l.Status?.id is { } rid)
+                    {
+                        foreach (var other in links.Values.Where(o => o != l && o.Status?.id == rid).ToList())
+                        {
+                            aliases[other.Peer] = rid;
+                            Drop(other);
+                        }
+                        aliases.Remove(l.Peer);
+                    }
                     break;
                 default: return;
             }
@@ -146,12 +237,15 @@ public sealed class SenderClient : IDisposable
         Publish();
     }
 
+    Link? Find(Func<Link, bool> match) => links.Values.FirstOrDefault(match);
+
     /// Accepts any number of whole 4-byte frames.
     public void SendPcm(ReadOnlySpan<byte> pcm)
     {
         lock (gate)
         {
-            if (session == null || status?.enabled != true) { filled = 0; return; }
+            var targets = links.Values.Where(l => l.Session != null && l.Status?.enabled == true && !excluded.Contains(l.Key)).ToList();
+            if (targets.Count == 0) { filled = 0; return; }
             while (pcm.Length > 0)
             {
                 var n = Math.Min(pcm.Length, pending.Length - filled);
@@ -160,23 +254,26 @@ public sealed class SenderClient : IDisposable
                 filled += n;
                 if (filled < pending.Length) return;
                 filled = 0;
-                // After a second of digital silence stop transmitting to spare the phone's radio.
+                // After a second of digital silence stop transmitting to spare the phones' radios.
                 quiet = pending.AsSpan().ContainsAnyExcept((byte)0) ? 0 : quiet + 1;
-                if (quiet <= 200)
+                foreach (var l in targets)
                 {
-                    var body = new byte[8 + pending.Length];
-                    BinaryPrimitives.WriteUInt64BigEndian(body, frame);
-                    pending.CopyTo(body, 8);
-                    Send(PacketType.Audio, body, quiet == 200 ? Header.EndOfBurst : (byte)0);
+                    if (quiet <= 200)
+                    {
+                        var body = new byte[8 + pending.Length];
+                        BinaryPrimitives.WriteUInt64BigEndian(body, l.Frame);
+                        pending.CopyTo(body, 8);
+                        Send(l, PacketType.Audio, body, quiet == 200 ? Header.EndOfBurst : (byte)0);
+                    }
+                    l.Frame += Wire.FramesPerPacket;
                 }
-                frame += Wire.FramesPerPacket;
             }
         }
     }
 
-    void Send(PacketType type, ReadOnlySpan<byte> body, byte flags = 0)
+    void Send(Link l, PacketType type, ReadOnlySpan<byte> body, byte flags = 0)
     {
-        if (session is { } s) Transmit(Wire.Seal(new(type, flags, pairing.Id, s.Id, ++s.Counter), body, s.Tx), s.Peer);
+        if (l.Session is { } s) Transmit(Wire.Seal(new(type, flags, pairing.Id, s.Id, ++s.Counter), body, s.Tx), l.Peer);
     }
 
     void Transmit(byte[] p, IPEndPoint to)
@@ -190,8 +287,13 @@ public sealed class SenderClient : IDisposable
         SenderState next;
         lock (gate)
         {
-            next = session != null && status is { } s ? new(Link.Connected, s.name, s.enabled, s.bufferMs, s.lost)
-                : new(Environment.TickCount64 - lastUnknown < 4000 ? Link.NotPaired : Link.Searching);
+            var now = Environment.TickCount64;
+            var receivers = links.Values.Where(l => l.Session != null && l.Status != null)
+                .GroupBy(l => l.Key).Select(g => g.First())
+                .Select(l => new ReceiverInfo(l.Key, l.Status!.name, l.Status.enabled, !excluded.Contains(l.Key), l.Status.bufferMs, l.Status.lost))
+                .OrderBy(r => r.Name, StringComparer.CurrentCulture).ThenBy(r => r.Id, StringComparer.Ordinal).ToList();
+            var unpaired = links.Values.Count(l => l.Session == null && now - l.LastUnknown < 4000);
+            next = new(receivers, unpaired);
             if (next == state) return;
             state = next;
         }
@@ -200,7 +302,10 @@ public sealed class SenderClient : IDisposable
 
     public void Dispose()
     {
-        lock (gate) { Send(PacketType.Bye, []); session = null; }
+        lock (gate)
+        {
+            foreach (var l in links.Values.ToList()) { Send(l, PacketType.Bye, []); Drop(l); }
+        }
         stop.Cancel();
         socket.Dispose();
     }

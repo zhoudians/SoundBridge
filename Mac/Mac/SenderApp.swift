@@ -34,6 +34,20 @@ struct SenderView: View {
                 Toggle("发送声音", isOn: $model.sending).labelsHidden().toggleStyle(.switch)
             }
             ProgressView(value: Double(min(1, sqrt(model.level)))).tint(.green).accessibilityHidden(true)
+            if !model.state.receivers.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("发送到").font(.caption).foregroundStyle(.secondary)
+                    ForEach(model.state.receivers) { r in
+                        Toggle(isOn: .init(get: { r.selected }, set: { model.setSelected(r.id, $0) })) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(r.name)
+                                Text(status(r)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+                    }
+                }
+            }
             if let e = model.captureError {
                 Text(e).font(.caption).foregroundStyle(.red)
             }
@@ -61,31 +75,42 @@ struct SenderView: View {
                 .frame(maxWidth: .infinity).padding(.top, 6)
             }
             DisclosureGroup("找不到 iPhone？", isExpanded: $showMore) {
-                TextField("iPhone 的 IP 地址", text: $model.host).textFieldStyle(.roundedBorder)
-                    .onSubmit { model.applyHost() }.padding(.top, 6)
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField("iPhone / iPad 的 IP 地址", text: $model.host).textFieldStyle(.roundedBorder)
+                        .onSubmit { model.applyHost() }
+                    Text("多台设备用逗号分隔，按回车生效").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.top, 6)
             }
             Divider()
             Button("退出") { model.shutdown(); NSApp.terminate(nil) }
         }
         .padding(14).frame(width: 300)
-        .onChange(of: model.state, initial: true) { _, s in if s == .notPaired { showCode = true } }
+        .onChange(of: model.state, initial: true) { _, s in if s.receivers.isEmpty, s.unpaired > 0 { showCode = true } }
     }
 
     private var title: String {
-        switch model.state {
-        case .searching: "正在查找 iPhone"
-        case .notPaired: "等待配对"
-        case .connected(let name, let enabled, _, _):
-            !model.sending ? "已暂停发送" : enabled ? "正在发送到 \(name)" : "\(name) 已关闭此来源"
-        }
+        let s = model.state, n = s.receivers.filter(\.sending).count
+        if s.receivers.isEmpty { return s.unpaired > 0 ? "等待配对" : "正在查找 iPhone / iPad" }
+        if !model.sending { return "已暂停发送" }
+        if n == 0 { return "没有在发送" }
+        return n == 1 ? "正在发送到 \(s.receivers.first(where: \.sending)!.name)" : "正在发送到 \(n) 台设备"
     }
 
     private var detail: String {
-        switch model.state {
-        case .searching: "请在 iPhone 上打开 BTMix，并连接同一局域网"
-        case .notPaired: "找到了 iPhone，请扫描下面的二维码"
-        case .connected(_, _, let ms, let lost): "缓冲 \(Int(ms)) ms · 丢包 \(lost)"
+        let s = model.state
+        if s.receivers.isEmpty {
+            return s.unpaired > 0 ? "找到了设备，请用它扫描下面的二维码" : "请在 iPhone 或 iPad 上打开 BTMix，并连接同一局域网"
         }
+        var d = s.receivers.allSatisfy(\.selected) ? "勾选要发送的设备" : "未勾选的设备收不到声音"
+        if s.unpaired > 0 { d += " · 另有 \(s.unpaired) 台未配对" }
+        return d
+    }
+
+    private func status(_ r: SenderClient.Receiver) -> String {
+        if !r.selected { return "不发送" }
+        if !r.enabled { return "对方已关闭此来源" }
+        return "缓冲 \(Int(r.bufferMs)) ms · 丢包 \(r.lost)"
     }
 
     private static func code(_ s: String) -> NSImage? {

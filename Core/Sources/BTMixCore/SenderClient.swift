@@ -2,12 +2,28 @@ import CryptoKit
 import Foundation
 import Network
 
-/// Finds a paired receiver and streams 48 kHz stereo Int16 to it. All state lives on `queue`.
+/// Finds every paired receiver on the network and streams 48 kHz stereo Int16 to each one
+/// that is selected. Every receiver gets its own session. All state lives on `queue`.
 public final class SenderClient: @unchecked Sendable {
-    public enum State: Equatable, Sendable {
-        case searching
-        case notPaired
-        case connected(receiver: String, enabled: Bool, bufferMs: Double, lost: Int)
+    public struct Receiver: Identifiable, Equatable, Sendable {
+        /// The device's own ID, or its address if it is too old to report one.
+        public var id: String
+        public var name: String
+        /// The receiver wants this source (its switch for this computer is on).
+        public var enabled: Bool
+        /// This computer chose to send to it.
+        public var selected: Bool
+        public var bufferMs: Double
+        public var lost: Int
+        public var sending: Bool { enabled && selected }
+    }
+
+    public struct State: Equatable, Sendable {
+        /// Connected receivers, sorted by name.
+        public var receivers: [Receiver] = []
+        /// Receivers that answered but do not know this computer yet.
+        public var unpaired = 0
+        public init() {}
     }
 
     private struct Session {
@@ -18,22 +34,32 @@ public final class SenderClient: @unchecked Sendable {
         var lastStatus: UInt64 = 0
     }
 
+    /// One address a receiver may be reached at.
+    private final class Link {
+        let endpoint: NWEndpoint
+        let connection: NWConnection
+        var hello: UInt64?
+        var session: Session?
+        var status: StatusMessage?
+        var lastHeard = Date.distantPast
+        var lastUnknown = Date.distantPast
+        var frame: UInt64 = 0
+        init(_ e: NWEndpoint, _ c: NWConnection) { endpoint = e; connection = c }
+        var key: String { status?.id ?? "\(endpoint)" }
+    }
+
     private let pairing: Pairing
     private let queue = DispatchQueue(label: "btmix.sender", qos: .userInteractive)
     private var browser: NWBrowser?
     private var discovered: [NWEndpoint] = []
-    private var manual: NWEndpoint?
-    private var links: [NWEndpoint: NWConnection] = [:]
-    private var hellos: [NWEndpoint: UInt64] = [:]
-    private var session: Session?
-    private var connection: NWConnection?
-    private var lastHeard = Date.distantPast
-    private var lastUnknown = Date.distantPast
-    private var status: StatusMessage?
+    private var manual: [NWEndpoint] = []
+    private var links: [NWEndpoint: Link] = [:]
+    /// Addresses that turned out to reach a receiver already connected through another one.
+    private var aliases: [NWEndpoint: String] = [:]
+    private var excluded: Set<String> = []
     private var timer: DispatchSourceTimer?
 
     private var pcm = Data()
-    private var frame: UInt64 = 0
     private var quietPackets = 0
     private var state: State?
     /// Called on an internal queue.
@@ -41,8 +67,9 @@ public final class SenderClient: @unchecked Sendable {
 
     public init(pairing: Pairing) { self.pairing = pairing }
 
-    public func start(host: String? = nil, discover: Bool = true) {
+    public func start(host: String? = nil, discover: Bool = true, excluded: Set<String> = []) {
         queue.async {
+            self.excluded = excluded
             self.setManual(host)
             if discover { self.browse() }
             let t = DispatchSource.makeTimerSource(queue: self.queue)
@@ -53,19 +80,25 @@ public final class SenderClient: @unchecked Sendable {
         }
     }
 
-    /// Fixed address for networks that block discovery. Nil or empty clears it.
+    /// Fixed addresses for networks that block discovery, separated by commas or spaces,
+    /// each optionally with a port ("192.168.1.5, 192.168.1.6:47801", "[fe80::1]:47800"). Nil or empty clears them.
     public func setHost(_ host: String?) {
         queue.async { self.setManual(host); self.tick() }
     }
 
+    /// Receivers (by `Receiver.id`) that should get no audio. They stay connected and listed.
+    public func setExcluded(_ ids: Set<String>) {
+        queue.async { self.excluded = ids; self.publish() }
+    }
+
     public func stop() {
         queue.sync {
-            if session != nil { send(.bye, Data()) }
+            for l in links.values where l.session != nil { send(.bye, Data(), on: l) }
             timer?.cancel()
+            timer = nil
             browser?.cancel()
-            links.values.forEach { l in queue.asyncAfter(deadline: .now() + 0.1) { l.cancel() } }
+            links.values.forEach { l in queue.asyncAfter(deadline: .now() + 0.1) { l.connection.cancel() } }
             links = [:]
-            session = nil
         }
     }
 
@@ -73,17 +106,30 @@ public final class SenderClient: @unchecked Sendable {
         queue.async { self.packetize(data) }
     }
 
-    private func setManual(_ host: String?) {
-        let h = host?.trimmingCharacters(in: .whitespaces) ?? ""
-        manual = h.isEmpty ? nil : .hostPort(host: .init(h), port: .init(rawValue: Wire.defaultPort)!)
+    private func setManual(_ hosts: String?) {
+        manual = (hosts ?? "").split(whereSeparator: { $0 == "," || $0 == " " || $0 == "，" }).compactMap { item in
+            var h = String(item), port = Wire.defaultPort
+            if let i = h.lastIndex(of: ":"), let p = UInt16(h[h.index(after: i)...]),
+               h.hasPrefix("[") || h.firstIndex(of: ":") == i {  // not a bare IPv6 address
+                port = p
+                h = String(h[..<i])
+            }
+            h = h.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            guard !h.isEmpty, let p = NWEndpoint.Port(rawValue: port) else { return nil }
+            return .hostPort(host: .init(h), port: p)
+        }
     }
 
     private func browse() {
         let b = NWBrowser(for: .bonjour(type: Wire.serviceType, domain: nil), using: .udp)
         b.browseResultsChangedHandler = { [weak self] results, _ in
             guard let self else { return }
-            self.discovered = results.map(\.endpoint)
-            if self.session == nil { self.tick() }
+            // One device can show up once per network interface; talk to it once.
+            self.discovered = Array(Set(results.map { r -> NWEndpoint in
+                if case .service(let n, let t, let d, _) = r.endpoint { return .service(name: n, type: t, domain: d, interface: nil) }
+                return r.endpoint
+            }))
+            self.tick()
         }
         b.stateUpdateHandler = { [weak self] s in
             guard case .failed = s, let self else { return }
@@ -93,24 +139,33 @@ public final class SenderClient: @unchecked Sendable {
         b.start(queue: queue)
     }
 
+    private var connectedKeys: Set<String> {
+        Set(links.values.compactMap { $0.session != nil && $0.status != nil ? $0.key : nil })
+    }
+
     private func tick() {
-        if session != nil, lastHeard.timeIntervalSinceNow < -4 { dropSession() }
-        if session != nil {
-            send(.ping, try! JSONEncoder().encode(PingMessage(name: pairing.name)))
-        } else {
-            let targets = Set(discovered + [manual].compactMap { $0 })
-            for (e, l) in links where !targets.contains(e) { l.cancel(); links[e] = nil }
-            targets.forEach(sayHello)
+        guard timer != nil else { return }
+        let targets = Set(discovered + manual)
+        for l in Array(links.values) {
+            if l.session != nil, l.lastHeard.timeIntervalSinceNow < -4 {
+                drop(l)  // its address may have changed; resolve again
+            } else if l.session != nil {
+                send(.ping, try! JSONEncoder().encode(PingMessage(name: pairing.name)), on: l)
+            } else if !targets.contains(l.endpoint) {
+                drop(l)
+            }
+        }
+        let connected = connectedKeys
+        for e in targets where links[e]?.session == nil {
+            if let k = aliases[e], connected.contains(k) { continue }
+            sayHello(e)
         }
         publish()
     }
 
-    private func dropSession() {
-        session = nil
-        status = nil
-        connection = nil
-        links.values.forEach { $0.cancel() }  // addresses may have changed; resolve again
-        links = [:]
+    private func drop(_ l: Link) {
+        l.connection.cancel()
+        if links[l.endpoint] === l { links[l.endpoint] = nil }
     }
 
     private func sayHello(_ e: NWEndpoint) {
@@ -118,98 +173,112 @@ public final class SenderClient: @unchecked Sendable {
             let p = NWParameters.udp
             p.serviceClass = .interactiveVoice
             let c = NWConnection(to: e, using: p)
-            links[e] = c
-            c.stateUpdateHandler = { [weak self, weak c] s in
-                guard case .failed = s, let self, let c else { return }
-                c.cancel()
-                if self.links[e] === c { self.links[e] = nil }
-                if self.connection === c { self.dropSession() }
+            let l = Link(e, c)
+            links[e] = l
+            c.stateUpdateHandler = { [weak self, weak l] s in
+                guard case .failed = s, let self, let l else { return }
+                self.drop(l)
+                self.publish()
             }
             c.start(queue: queue)
-            receive(c, e)
-            return c
+            receive(l)
+            return l
         }()
         let id = UInt64.random(in: .min ... .max)
-        hellos[e] = id
+        link.hello = id
         let h = Header(type: .hello, senderID: pairing.id, sessionID: id, counter: .random(in: .min ... .max))
         let key = Crypto.handshakeKey(psk: pairing.key, sessionID: id, toReceiver: true)
-        link.send(content: Crypto.seal(h, try! JSONEncoder().encode(PingMessage(name: pairing.name)), key: key),
-                  completion: .idempotent)
+        link.connection.send(content: Crypto.seal(h, try! JSONEncoder().encode(PingMessage(name: pairing.name)), key: key),
+                             completion: .idempotent)
     }
 
-    private func receive(_ c: NWConnection, _ e: NWEndpoint) {
-        c.receiveMessage { [weak self, weak c] data, _, _, error in
-            guard let self, let c else { return }
-            if let data { self.handle(data, c, e) }
-            if error == nil { self.receive(c, e) } else { c.cancel(); if self.links[e] === c { self.links[e] = nil } }
+    private func receive(_ l: Link) {
+        l.connection.receiveMessage { [weak self, weak l] data, _, _, error in
+            guard let self, let l else { return }
+            if let data { self.handle(data, l) }
+            if error == nil { self.receive(l) } else { self.drop(l) }
         }
     }
 
-    private func handle(_ data: Data, _ c: NWConnection, _ e: NWEndpoint) {
-        guard let h = Header(data), h.senderID == pairing.id else { return }
+    private func handle(_ data: Data, _ l: Link) {
+        guard links[l.endpoint] === l, let h = Header(data), h.senderID == pairing.id else { return }
         switch h.type {
-        case .unknownSender where session == nil && hellos[e] == h.sessionID:
-            lastUnknown = Date()
+        case .unknownSender where l.session == nil && l.hello == h.sessionID:
+            l.lastUnknown = Date()
             publish()
-        case .welcome where session == nil && hellos[e] == h.sessionID:
+        case .welcome where l.session == nil && l.hello == h.sessionID:
             let key = Crypto.handshakeKey(psk: pairing.key, sessionID: h.sessionID, toReceiver: false)
             guard let body = Crypto.open(data, header: h, key: key), body.count == 8 else { return }
             let n = body.readBE(at: 0)
-            session = Session(id: h.sessionID,
-                              tx: Crypto.sessionKey(psk: pairing.key, sessionID: h.sessionID, receiverNonce: n, toReceiver: true),
-                              rx: Crypto.sessionKey(psk: pairing.key, sessionID: h.sessionID, receiverNonce: n, toReceiver: false))
-            connection = c
-            lastHeard = Date()
-            frame = 0
-            quietPackets = 0
-            pcm.removeAll()
-            tick()
+            l.session = Session(id: h.sessionID,
+                                tx: Crypto.sessionKey(psk: pairing.key, sessionID: h.sessionID, receiverNonce: n, toReceiver: true),
+                                rx: Crypto.sessionKey(psk: pairing.key, sessionID: h.sessionID, receiverNonce: n, toReceiver: false))
+            l.lastHeard = Date()
+            l.lastUnknown = .distantPast
+            l.frame = 0
+            send(.ping, try! JSONEncoder().encode(PingMessage(name: pairing.name)), on: l)
         case .status:
-            guard let s = session, s.id == h.sessionID, h.counter > s.lastStatus,
+            guard let s = l.session, s.id == h.sessionID, h.counter > s.lastStatus,
                   let body = Crypto.open(data, header: h, key: s.rx),
                   let m = try? JSONDecoder().decode(StatusMessage.self, from: body) else { return }
-            session!.lastStatus = h.counter
-            lastHeard = Date()
-            status = m
+            l.session!.lastStatus = h.counter
+            l.lastHeard = Date()
+            l.status = m
+            // A receiver keeps one session per sender, so it just dropped any other link to it.
+            if let rid = m.id {
+                for other in links.values where other !== l && other.status?.id == rid {
+                    aliases[other.endpoint] = rid
+                    drop(other)
+                }
+                aliases[l.endpoint] = nil
+            }
             publish()
         default: break
         }
     }
 
     private func packetize(_ data: Data) {
-        guard session != nil, status?.enabled == true else { pcm.removeAll(); return }
+        let targets = links.values.filter { $0.session != nil && $0.status?.enabled == true && !excluded.contains($0.key) }
+        guard !targets.isEmpty else { pcm.removeAll(); return }
         pcm.append(data)
         let size = Wire.framesPerPacket * 4
         while pcm.count >= size {
             let chunk = pcm.prefix(size)
-            // After a second of digital silence stop transmitting to spare the phone's radio.
+            // After a second of digital silence stop transmitting to spare the phones' radios.
             quietPackets = chunk.allSatisfy { $0 == 0 } ? quietPackets + 1 : 0
-            if quietPackets <= 200 {
-                var body = Data(capacity: size + 8)
-                body.appendBE(frame)
-                body.append(chunk)
-                send(.audio, body, flags: quietPackets == 200 ? Header.flagEndOfBurst : 0)
+            for l in targets {
+                if quietPackets <= 200 {
+                    var body = Data(capacity: size + 8)
+                    body.appendBE(l.frame)
+                    body.append(chunk)
+                    send(.audio, body, flags: quietPackets == 200 ? Header.flagEndOfBurst : 0, on: l)
+                }
+                l.frame += UInt64(Wire.framesPerPacket)
             }
-            frame += UInt64(Wire.framesPerPacket)
             pcm = Data(pcm.dropFirst(size))
         }
     }
 
-    private func send(_ type: PacketType, _ body: Data, flags: UInt8 = 0) {
-        guard session != nil, let c = connection else { return }
-        session!.counter += 1
-        let s = session!
+    private func send(_ type: PacketType, _ body: Data, flags: UInt8 = 0, on l: Link) {
+        guard l.session != nil else { return }
+        l.session!.counter += 1
+        let s = l.session!
         let h = Header(type: type, flags: flags, senderID: pairing.id, sessionID: s.id, counter: s.counter)
-        c.send(content: Crypto.seal(h, body, key: s.tx), completion: .idempotent)
+        l.connection.send(content: Crypto.seal(h, body, key: s.tx), completion: .idempotent)
     }
 
     private func publish() {
-        let new: State
-        if session != nil, let m = status {
-            new = .connected(receiver: m.name, enabled: m.enabled, bufferMs: m.bufferMs, lost: m.lost)
-        } else {
-            new = lastUnknown.timeIntervalSinceNow > -3 ? .notPaired : .searching
+        var new = State()
+        var seen = Set<String>()
+        for l in links.values {
+            if l.session != nil, let m = l.status, seen.insert(l.key).inserted {
+                new.receivers.append(Receiver(id: l.key, name: m.name, enabled: m.enabled, selected: !excluded.contains(l.key),
+                                              bufferMs: m.bufferMs, lost: m.lost))
+            } else if l.session == nil, l.lastUnknown.timeIntervalSinceNow > -3 {
+                new.unpaired += 1
+            }
         }
+        new.receivers.sort { ($0.name, $0.id) < ($1.name, $1.id) }
         if new != state { state = new; onState?(new) }
     }
 }

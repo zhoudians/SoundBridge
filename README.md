@@ -2,6 +2,7 @@
 
 耳机只连 iPhone，Mac 和 Windows 的声音经局域网发到 iPhone，与 iPhone 自身的声音一起播放。
 本仓库是电脑端（发送端）；iPhone 端 BTMix 请从 App Store 安装。
+一台电脑可以同时发给多台 iPhone / iPad，在发送端勾选发给哪几台。
 
 | 目录 | 内容 |
 |---|---|
@@ -19,6 +20,7 @@
 ## 无界面联调
 `swift run btmix-probe tone <配对链接> 30 [IP]` 模拟电脑发送 440 Hz 测试音。
 `dotnet run --project Windows/Probe -- <配对链接> 30 [IP]` 用 Windows 端网络代码发送测试音。
+IP 可写多个，用逗号分隔，可带端口：`"192.168.1.5, 192.168.1.6:47801"`。
 
 ## 已知限制
 - 只传声音，不传麦克风。

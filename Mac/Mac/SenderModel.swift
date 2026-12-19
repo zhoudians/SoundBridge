@@ -13,7 +13,7 @@ final class PeakMeter: Sendable {
 @MainActor @Observable
 final class SenderModel {
     let pairing: Pairing
-    private(set) var state = SenderClient.State.searching
+    private(set) var state = SenderClient.State()
     private(set) var captureError: String?
     private(set) var capturing = false
     private(set) var level: Float = 0
@@ -22,6 +22,8 @@ final class SenderModel {
     var muteLocal: Bool { didSet { save(muteLocal, "muteLocal"); restartCapture() } }
     var stayMuted: Bool { didSet { save(stayMuted, "stayMuted"); updateCapture() } }
     var host: String { didSet { UserDefaults.standard.set(host, forKey: "host") } }
+    /// Devices this Mac does not send to, by receiver ID. New devices are sent to by default.
+    private(set) var excluded: Set<String>
     var launchAtLogin: Bool {
         didSet {
             guard launchAtLogin != (SMAppService.mainApp.status == .enabled) else { return }
@@ -40,6 +42,7 @@ final class SenderModel {
         muteLocal = d.bool(forKey: "muteLocal")
         stayMuted = d.bool(forKey: "stayMuted")
         host = d.string(forKey: "host") ?? ""
+        excluded = Set(d.stringArray(forKey: "excluded") ?? [])
         launchAtLogin = SMAppService.mainApp.status == .enabled
         pairing = IdentityStore.loadOrCreate()
         let client = SenderClient(pairing: pairing), meter = meter
@@ -48,7 +51,7 @@ final class SenderModel {
         client.onState = { [weak self] s in
             Task { @MainActor in self?.state = s; self?.updateCapture() }
         }
-        client.start(host: host)
+        client.start(host: host, excluded: excluded)
         SystemAudioCapture.onDefaultOutputChange { [weak self] in
             Task { @MainActor in self?.restartCapture() }
         }
@@ -61,7 +64,14 @@ final class SenderModel {
         }
     }
 
-    var isConnected: Bool { if case .connected = state { true } else { false } }
+    /// Connected to at least one device this Mac sends to.
+    var isConnected: Bool { state.receivers.contains(where: \.selected) }
+
+    func setSelected(_ id: String, _ on: Bool) {
+        if on { excluded.remove(id) } else { excluded.insert(id) }
+        UserDefaults.standard.set(Array(excluded), forKey: "excluded")
+        client.setExcluded(excluded)
+    }
     func applyHost() { client.setHost(host) }
     func shutdown() { capture.stop(); client.stop() }
 

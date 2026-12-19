@@ -14,6 +14,8 @@ sealed class Settings
     public bool MuteLocal { get; set; } = true;
     public bool StayMuted { get; set; }
     public string Host { get; set; } = "";
+    /// iPhones / iPads (by receiver ID) this PC does not send to. New devices are sent to by default.
+    public List<string> Excluded { get; set; } = [];
 
     public static Settings Load()
     {

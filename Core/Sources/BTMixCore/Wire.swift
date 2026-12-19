@@ -161,8 +161,12 @@ public struct StatusMessage: Codable {
     public var enabled: Bool
     public var bufferMs: Double
     public var lost: Int
+    /// Stable random ID of the receiving device, so a sender can tell devices apart and remember choices.
+    /// Optional: older receivers leave it out.
+    public var id: String?
 
-    public init(name: String, enabled: Bool, bufferMs: Double, lost: Int) {
+    public init(name: String, enabled: Bool, bufferMs: Double, lost: Int, id: String? = nil) {
+        self.id = id
         self.name = name
         self.enabled = enabled
         self.bufferMs = bufferMs

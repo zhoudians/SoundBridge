@@ -30,7 +30,9 @@ sealed class MainWindow : Form
     readonly Label detail = new() { AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = SystemColors.GrayText };
     readonly ProgressBar level = new() { Width = 300, Height = 8, Style = ProgressBarStyle.Continuous };
     readonly CheckBox sending = new() { Text = "发送声音", AutoSize = true, Checked = true };
-    SenderState state = new(Link.Searching);
+    /// One checkbox per connected iPhone / iPad.
+    readonly FlowLayoutPanel devices = new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
+    SenderState state = SenderState.Empty;
     float peak;
     long retryAt;
     bool exiting;
@@ -50,7 +52,7 @@ sealed class MainWindow : Form
         var mute = Check("发送时让这台电脑静音", settings.MuteLocal, v => { settings.MuteLocal = v; settings.Save(); capture!.Stop(); UpdateCapture(); });
         var stay = Check("断开后保持静音", settings.StayMuted, v => { settings.StayMuted = v; settings.Save(); UpdateCapture(); });
         var login = Check("登录时启动", Settings.LaunchAtLogin, v => Settings.LaunchAtLogin = v);
-        var host = new TextBox { Width = 300, PlaceholderText = "找不到 iPhone？在此输入它的 IP 地址", Text = settings.Host };
+        var host = new TextBox { Width = 300, PlaceholderText = "找不到设备？输入 IP 地址，多台用逗号分隔", Text = settings.Host };
         host.TextChanged += (_, _) => { client!.Host = settings.Host = host.Text; };
         host.Leave += (_, _) => settings.Save();
         var copy = new Button { Text = "复制配对链接", AutoSize = true };
@@ -63,7 +65,7 @@ sealed class MainWindow : Form
         };
         var hint = new Label { Text = "在 iPhone 的 BTMix 中扫描。此码等同密码，请勿外传。", AutoSize = true, MaximumSize = new Size(300, 0) };
         var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(16) };
-        panel.Controls.AddRange([title, detail, level, sending, mute, stay, login, code, hint, copy, host]);
+        panel.Controls.AddRange([title, detail, level, devices, sending, mute, stay, login, code, hint, copy, host]);
         Controls.Add(panel);
 
         var menu = new ContextMenuStrip();
@@ -73,6 +75,7 @@ sealed class MainWindow : Form
         tray.DoubleClick += (_, _) => Reveal();
 
         client = new SenderClient(pairing) { Host = settings.Host };
+        client.SetExcluded(settings.Excluded);
         capture = new LoopbackCapture((pcm, n, p) => { client.SendPcm(pcm.AsSpan(0, n)); if (p > peak) peak = p; });
         capture.Failed += () => Ui(Recapture);
         watcher = new DeviceWatcher(() => Ui(Recapture));
@@ -104,7 +107,7 @@ sealed class MainWindow : Form
     void UpdateCapture()
     {
         retryAt = 0;
-        var want = sending.Checked && (state.Link == Link.Connected || settings.StayMuted && capture.Running);
+        var want = sending.Checked && (state.Receivers.Any(r => r.Selected) || settings.StayMuted && capture.Running);
         if (want == capture.Running) return;
         if (!want) { capture.Stop(); return; }
         try { capture.Start(settings.MuteLocal); }
@@ -117,15 +120,40 @@ sealed class MainWindow : Form
 
     void Render()
     {
-        (title.Text, detail.Text) = state.Link switch
-        {
-            Link.Searching => ("正在查找 iPhone", "请在 iPhone 上打开 BTMix，并连接同一局域网"),
-            Link.NotPaired => ("等待配对", "找到了 iPhone，请扫描下面的二维码"),
-            _ => (!sending.Checked ? "已暂停发送" : state.Enabled ? $"正在发送到 {state.Receiver}" : $"{state.Receiver} 已关闭此来源",
-                $"缓冲 {state.BufferMs:0} ms · 丢包 {state.Lost}"),
-        };
+        var rs = state.Receivers;
+        var on = rs.Where(r => r.Sending).ToList();
+        title.Text = rs.Count == 0 ? (state.Unpaired > 0 ? "等待配对" : "正在查找 iPhone / iPad")
+            : !sending.Checked ? "已暂停发送"
+            : on.Count == 0 ? "没有在发送"
+            : on.Count == 1 ? $"正在发送到 {on[0].Name}" : $"正在发送到 {on.Count} 台设备";
+        detail.Text = rs.Count == 0
+            ? (state.Unpaired > 0 ? "找到了设备，请用它扫描下面的二维码" : "请在 iPhone 或 iPad 上打开 BTMix，并连接同一局域网")
+            : (rs.All(r => r.Selected) ? "勾选要发送的设备" : "未勾选的设备收不到声音")
+              + (state.Unpaired > 0 ? $" · 另有 {state.Unpaired} 台未配对" : "");
+        RenderDevices();
         var t = "BTMix - " + title.Text;
         tray.Text = t.Length > 63 ? t[..63] : t;
+    }
+
+    void RenderDevices()
+    {
+        devices.SuspendLayout();
+        devices.Controls.Clear();
+        foreach (var r in state.Receivers)
+        {
+            var status = !r.Selected ? "不发送" : !r.Enabled ? "对方已关闭此来源" : $"缓冲 {r.BufferMs:0} ms · 丢包 {r.Lost}";
+            var c = new CheckBox { Text = $"{r.Name}    {status}", AutoSize = true, Checked = r.Selected };
+            var id = r.Id;
+            c.CheckedChanged += (_, _) =>
+            {
+                if (c.Checked) settings.Excluded.Remove(id); else if (!settings.Excluded.Contains(id)) settings.Excluded.Add(id);
+                settings.Save();
+                client.SetExcluded(settings.Excluded);
+            };
+            devices.Controls.Add(c);
+        }
+        devices.Visible = state.Receivers.Count > 0;
+        devices.ResumeLayout();
     }
 
     void Reveal() { Show(); WindowState = FormWindowState.Normal; Activate(); }
