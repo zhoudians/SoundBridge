@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+	<key>LSUIElement</key><true/>
+	<key>NSAudioCaptureUsageDescription</key><string>采集这台 Mac 正在播放的声音，并发送到你的 iPhone。</string>
+	<key>NSLocalNetworkUsageDescription</key><string>在局域网中查找你的 iPhone 并发送声音。</string>
+	<key>NSBonjourServices</key><array><string>_btmix._udp</string></array>
+</dict></plist>

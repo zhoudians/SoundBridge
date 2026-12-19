@@ -1,0 +1,98 @@
+import AppKit
+import BTMixCore
+import CoreImage.CIFilterBuiltins
+import SwiftUI
+
+@main
+struct SenderApp: App {
+    @State private var model = SenderModel()
+
+    var body: some Scene {
+        MenuBarExtra {
+            SenderView(model: model)
+        } label: {
+            Image(systemName: model.capturing ? "headphones.circle.fill" : "headphones.circle")
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+struct SenderView: View {
+    @Bindable var model: SenderModel
+    @State private var showCode = false
+    @State private var showMore = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Circle().fill(model.isConnected ? .green : .orange).frame(width: 9, height: 9)
+                VStack(alignment: .leading) {
+                    Text(title).font(.headline)
+                    Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Toggle("发送声音", isOn: $model.sending).labelsHidden().toggleStyle(.switch)
+            }
+            ProgressView(value: Double(min(1, sqrt(model.level)))).tint(.green).accessibilityHidden(true)
+            if let e = model.captureError {
+                Text(e).font(.caption).foregroundStyle(.red)
+            }
+            if model.capturing {
+                Button("有声音在播放但电平不动？检查录音权限…") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!)
+                }
+                .buttonStyle(.link).font(.caption)
+            }
+            Divider()
+            Toggle("发送时让这台 Mac 静音", isOn: $model.muteLocal)
+            Toggle("断开后保持静音", isOn: $model.stayMuted).disabled(!model.muteLocal)
+            Toggle("登录时启动", isOn: $model.launchAtLogin)
+            DisclosureGroup("配对 iPhone", isExpanded: $showCode) {
+                VStack(spacing: 8) {
+                    if let i = Self.code(model.pairing.url) {
+                        Image(nsImage: i).interpolation(.none).resizable().frame(width: 200, height: 200)
+                    }
+                    Text("在 iPhone 的 BTMix 中扫描。此码等同密码，请勿外传。").font(.caption).foregroundStyle(.secondary)
+                    Button("复制配对链接") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(model.pairing.url, forType: .string)
+                    }
+                }
+                .frame(maxWidth: .infinity).padding(.top, 6)
+            }
+            DisclosureGroup("找不到 iPhone？", isExpanded: $showMore) {
+                TextField("iPhone 的 IP 地址", text: $model.host).textFieldStyle(.roundedBorder)
+                    .onSubmit { model.applyHost() }.padding(.top, 6)
+            }
+            Divider()
+            Button("退出") { model.shutdown(); NSApp.terminate(nil) }
+        }
+        .padding(14).frame(width: 300)
+        .onChange(of: model.state, initial: true) { _, s in if s == .notPaired { showCode = true } }
+    }
+
+    private var title: String {
+        switch model.state {
+        case .searching: "正在查找 iPhone"
+        case .notPaired: "等待配对"
+        case .connected(let name, let enabled, _, _):
+            !model.sending ? "已暂停发送" : enabled ? "正在发送到 \(name)" : "\(name) 已关闭此来源"
+        }
+    }
+
+    private var detail: String {
+        switch model.state {
+        case .searching: "请在 iPhone 上打开 BTMix，并连接同一局域网"
+        case .notPaired: "找到了 iPhone，请扫描下面的二维码"
+        case .connected(_, _, let ms, let lost): "缓冲 \(Int(ms)) ms · 丢包 \(lost)"
+        }
+    }
+
+    private static func code(_ s: String) -> NSImage? {
+        let f = CIFilter.qrCodeGenerator()
+        f.message = Data(s.utf8)
+        guard let o = f.outputImage?.transformed(by: .init(scaleX: 8, y: 8)),
+              let c = CIContext().createCGImage(o, from: o.extent) else { return nil }
+        return NSImage(cgImage: c, size: o.extent.size)
+    }
+}

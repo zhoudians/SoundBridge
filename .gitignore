@@ -1,0 +1,8 @@
+.tools/
+.build/
+build/
+bin/
+obj/
+DerivedData/
+xcuserdata/
+.DS_Store

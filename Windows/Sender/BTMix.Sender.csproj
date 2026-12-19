@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>BTMixSender</AssemblyName>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <RootNamespace>BTMix.Sender</RootNamespace>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="icon.ico" LogicalName="icon.ico" />
+    <ProjectReference Include="../Core/BTMix.Core.csproj" />
+    <!-- Exact pins. NAudio.Wasapi 22.0.0 on NuGet has no matching NAudio.Core; do not float. -->
+    <PackageReference Include="NAudio.Wasapi" Version="[2.2.1]" />
+    <PackageReference Include="QRCoder" Version="[1.6.0]" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="[9.0.0]" />
+  </ItemGroup>
+</Project>

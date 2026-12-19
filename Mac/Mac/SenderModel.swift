@@ -1,0 +1,112 @@
+import BTMixCore
+import Foundation
+import Observation
+import ServiceManagement
+import Synchronization
+
+final class PeakMeter: Sendable {
+    private let bits = Atomic<UInt32>(0)
+    func put(_ v: Float) { if v > Float(bitPattern: bits.load(ordering: .relaxed)) { bits.store(v.bitPattern, ordering: .relaxed) } }
+    func take() -> Float { Float(bitPattern: bits.exchange(0, ordering: .relaxed)) }
+}
+
+@MainActor @Observable
+final class SenderModel {
+    let pairing: Pairing
+    private(set) var state = SenderClient.State.searching
+    private(set) var captureError: String?
+    private(set) var capturing = false
+    private(set) var level: Float = 0
+
+    var sending = true { didSet { updateCapture() } }
+    var muteLocal: Bool { didSet { save(muteLocal, "muteLocal"); restartCapture() } }
+    var stayMuted: Bool { didSet { save(stayMuted, "stayMuted"); updateCapture() } }
+    var host: String { didSet { UserDefaults.standard.set(host, forKey: "host") } }
+    var launchAtLogin: Bool {
+        didSet {
+            guard launchAtLogin != (SMAppService.mainApp.status == .enabled) else { return }
+            do { try launchAtLogin ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() }
+            catch { launchAtLogin = SMAppService.mainApp.status == .enabled }
+        }
+    }
+
+    @ObservationIgnored private let client: SenderClient
+    @ObservationIgnored private let capture: SystemAudioCapture
+    @ObservationIgnored private let meter = PeakMeter()
+
+    init() {
+        let d = UserDefaults.standard
+        d.register(defaults: ["muteLocal": true])
+        muteLocal = d.bool(forKey: "muteLocal")
+        stayMuted = d.bool(forKey: "stayMuted")
+        host = d.string(forKey: "host") ?? ""
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+        pairing = IdentityStore.loadOrCreate()
+        let client = SenderClient(pairing: pairing), meter = meter
+        self.client = client
+        capture = SystemAudioCapture { pcm, peak in meter.put(peak); client.send(pcm) }
+        client.onState = { [weak self] s in
+            Task { @MainActor in self?.state = s; self?.updateCapture() }
+        }
+        client.start(host: host)
+        SystemAudioCapture.onDefaultOutputChange { [weak self] in
+            Task { @MainActor in self?.restartCapture() }
+        }
+        Task { [weak self] in
+            while let self {
+                let l = self.meter.take()
+                if self.level != l { self.level = l }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
+    var isConnected: Bool { if case .connected = state { true } else { false } }
+    func applyHost() { client.setHost(host) }
+    func shutdown() { capture.stop(); client.stop() }
+
+    private func save(_ v: Bool, _ key: String) { UserDefaults.standard.set(v, forKey: key) }
+
+    private func restartCapture() {
+        capture.stop()
+        capturing = false
+        updateCapture()
+    }
+
+    /// Capturing is what mutes the Mac, so it runs while connected even if the phone has
+    /// switched this source off; otherwise that switch would turn the speakers back on.
+    private func updateCapture() {
+        let want = sending && (isConnected || (stayMuted && capturing))
+        guard want != capturing else { return }
+        if want {
+            do { try capture.start(muteLocal: muteLocal); capturing = true; captureError = nil }
+            catch { captureError = error.localizedDescription }
+        } else {
+            capture.stop()
+            capturing = false
+        }
+    }
+}
+
+enum IdentityStore {
+    private static let query: [CFString: Any] = [
+        kSecClass: kSecClassGenericPassword, kSecAttrService: "BTMix Sender", kSecAttrAccount: "identity",
+    ]
+
+    static func loadOrCreate() -> Pairing {
+        let name = Host.current().localizedName ?? "Mac"
+        var q = query
+        q[kSecReturnData] = true
+        var out: CFTypeRef?
+        if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data,
+           var p = try? JSONDecoder().decode(Pairing.self, from: d) {
+            p.name = name
+            return p
+        }
+        let p = Pairing.generate(name: name)
+        q = query
+        q[kSecValueData] = try? JSONEncoder().encode(p)
+        SecItemAdd(q as CFDictionary, nil)
+        return p
+    }
+}
