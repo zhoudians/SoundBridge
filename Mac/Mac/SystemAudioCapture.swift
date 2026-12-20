@@ -14,6 +14,11 @@ final class SystemAudioCapture: @unchecked Sendable {
     private var tap = AudioObjectID(kAudioObjectUnknown)
     private var device = AudioObjectID(kAudioObjectUnknown)
     private var proc: AudioDeviceIOProcID?
+    private var watched = AudioObjectID(kAudioObjectUnknown)
+    private var rateListener: AudioObjectPropertyListenerBlock?
+
+    /// Called on the main queue when the output device's sample rate changes; capture must be restarted.
+    var onFormatChange: (@Sendable () -> Void)?
 
     /// `output` receives PCM and its peak on a private queue.
     init(output: @escaping @Sendable (Data, Float) -> Void) { self.output = output }
@@ -33,7 +38,7 @@ final class SystemAudioCapture: @unchecked Sendable {
             var a = Self.address(kAudioTapPropertyFormat)
             try check(AudioObjectGetPropertyData(tap, &a, 0, nil, &size, &format), "读取采集格式")
 
-            let uid = try Self.defaultOutputUID()
+            let (outputID, uid) = try Self.defaultOutput()
             let config: [String: Any] = [
                 kAudioAggregateDeviceNameKey: "BTMix",
                 kAudioAggregateDeviceUIDKey: UUID().uuidString,
@@ -48,6 +53,19 @@ final class SystemAudioCapture: @unchecked Sendable {
             var frames: UInt32 = 240
             a = Self.address(kAudioDevicePropertyBufferFrameSize)
             AudioObjectSetPropertyData(device, &a, 0, nil, 4, &frames)  // a preference; ignore refusal
+
+            // The tap reports 48 kHz, but the aggregate delivers it at the output device's rate
+            // (e.g. 96 kHz on recent MacBook speakers). Labelling it 48 kHz sends audio twice too fast.
+            var rate = 0.0
+            size = UInt32(MemoryLayout<Double>.size)
+            a = Self.address(kAudioDevicePropertyNominalSampleRate)
+            try check(AudioObjectGetPropertyData(device, &a, 0, nil, &size, &rate), "读取采样率")
+            if rate > 0 { format.mSampleRate = rate }
+            let handler = onFormatChange
+            let listener: AudioObjectPropertyListenerBlock = { _, _ in handler?() }
+            try check(AudioObjectAddPropertyListenerBlock(outputID, &a, .main, listener), "监听采样率")
+            watched = outputID
+            rateListener = listener
 
             guard let input = AVAudioFormat(streamDescription: &format),
                   let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48000, channels: 2, interleaved: true),
@@ -77,6 +95,12 @@ final class SystemAudioCapture: @unchecked Sendable {
     }
 
     func stop() {
+        if let rateListener {
+            var a = Self.address(kAudioDevicePropertyNominalSampleRate)
+            AudioObjectRemovePropertyListenerBlock(watched, &a, .main, rateListener)
+        }
+        rateListener = nil
+        watched = AudioObjectID(kAudioObjectUnknown)
         if let proc {
             AudioDeviceStop(device, proc)
             AudioDeviceDestroyIOProcID(device, proc)
@@ -93,7 +117,7 @@ final class SystemAudioCapture: @unchecked Sendable {
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, .main) { _, _ in handler() }
     }
 
-    private static func defaultOutputUID() throws -> String {
+    private static func defaultOutput() throws -> (AudioObjectID, String) {
         var id = AudioObjectID(kAudioObjectUnknown)
         var size = UInt32(MemoryLayout<AudioObjectID>.size)
         var a = address(kAudioHardwarePropertyDefaultOutputDevice)
@@ -104,7 +128,7 @@ final class SystemAudioCapture: @unchecked Sendable {
         a = address(kAudioDevicePropertyDeviceUID)
         err = AudioObjectGetPropertyData(id, &a, 0, nil, &size, &uid)
         guard err == noErr, let uid else { throw Failure(step: "读取输出设备", code: err) }
-        return uid.takeRetainedValue() as String
+        return (id, uid.takeRetainedValue() as String)
     }
 
     private static func address(_ s: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {

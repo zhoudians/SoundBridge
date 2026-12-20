@@ -52,6 +52,9 @@ final class SenderModel {
             Task { @MainActor in self?.state = s; self?.updateCapture() }
         }
         client.start(host: host, excluded: excluded)
+        capture.onFormatChange = { [weak self] in
+            Task { @MainActor in self?.restartCapture() }
+        }
         SystemAudioCapture.onDefaultOutputChange { [weak self] in
             Task { @MainActor in self?.restartCapture() }
         }
