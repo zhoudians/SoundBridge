@@ -61,6 +61,10 @@ struct SenderView: View {
             Toggle("发送时让这台 Mac 静音", isOn: $model.muteLocal)
             Toggle("断开后保持静音", isOn: $model.stayMuted).disabled(!model.muteLocal)
             Toggle("登录时启动", isOn: $model.launchAtLogin)
+            LabeledContent("在 iPhone 上显示为") {
+                TextField(SenderModel.computerName, text: $model.displayName)
+                    .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
+            }
             DisclosureGroup("配对 iPhone", isExpanded: $showCode) {
                 VStack(spacing: 8) {
                     if let i = Self.code(model.pairing.url) {
@@ -71,6 +75,8 @@ struct SenderView: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(model.pairing.url, forType: .string)
                     }
+                    Button("重置配对码…", role: .destructive) { confirmReset() }
+                        .buttonStyle(.link).font(.caption)
                 }
                 .frame(maxWidth: .infinity).padding(.top, 6)
             }
@@ -87,6 +93,19 @@ struct SenderView: View {
         }
         .padding(14).frame(width: 300)
         .onChange(of: model.state, initial: true) { _, s in if s.receivers.isEmpty, s.unpaired > 0 { showCode = true } }
+    }
+
+    /// NSAlert rather than .alert: a menu bar window can close underneath a SwiftUI alert.
+    private func confirmReset() {
+        let a = NSAlert()
+        a.messageText = "重置配对码？"
+        a.informativeText = "已配对的 iPhone / iPad 都会断开，要重新扫描新的二维码才能继续接收。配对码泄露时使用。"
+        a.alertStyle = .warning
+        a.addButton(withTitle: "重置")
+        a.addButton(withTitle: "取消")
+        a.buttons[0].hasDestructiveAction = true
+        NSApp.activate()
+        if a.runModal() == .alertFirstButtonReturn { model.resetPairing() }
     }
 
     private var title: String {

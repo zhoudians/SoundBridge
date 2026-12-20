@@ -50,7 +50,7 @@ public sealed class SenderClient : IDisposable
         public string Key => Status?.id ?? Peer.ToString();
     }
 
-    readonly Pairing pairing;
+    volatile Pairing pairing;
     readonly Socket socket = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
     readonly CancellationTokenSource stop = new();
     readonly Lock gate = new();
@@ -87,6 +87,23 @@ public sealed class SenderClient : IDisposable
     public void SetExcluded(IEnumerable<string> ids)
     {
         lock (gate) excluded = [.. ids];
+        Publish();
+    }
+
+    /// Changes the name shown on receivers, or the key after <see cref="Pairing.Rekeyed"/>.
+    /// A new key ends every session; devices without the new code then report "not paired".
+    public void SetPairing(Pairing p)
+    {
+        lock (gate)
+        {
+            var rekey = p.Id != pairing.Id || !p.Key.AsSpan().SequenceEqual(pairing.Key);
+            if (rekey)
+            {
+                foreach (var l in links.Values.ToList()) { Send(l, PacketType.Bye, []); Drop(l); }
+                aliases.Clear();
+            }
+            pairing = p;
+        }
         Publish();
     }
 

@@ -126,6 +126,12 @@ public struct Pairing: Codable, Equatable, Sendable {
                 key: SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) })
     }
 
+    /// Same sender ID with a new key: devices that scanned the old code stop working,
+    /// and scanning the new one updates the existing entry on the device.
+    public func rekeyed() -> Pairing {
+        Pairing(id: id, name: name, key: SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) })
+    }
+
     public var url: String {
         var c = URLComponents()
         c.scheme = "btmix"

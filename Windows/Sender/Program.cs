@@ -20,7 +20,7 @@ static class Program
 sealed class MainWindow : Form
 {
     readonly Settings settings = Settings.Load();
-    readonly Pairing pairing = Settings.Identity();
+    Pairing pairing;
     readonly SenderClient client;
     readonly LoopbackCapture capture;
     readonly DeviceWatcher watcher;
@@ -49,23 +49,36 @@ sealed class MainWindow : Form
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         StartPosition = FormStartPosition.CenterScreen;
 
+        pairing = Settings.Identity(settings.DisplayName);
         var mute = Check("发送时让这台电脑静音", settings.MuteLocal, v => { settings.MuteLocal = v; settings.Save(); capture!.Stop(); UpdateCapture(); });
         var stay = Check("断开后保持静音", settings.StayMuted, v => { settings.StayMuted = v; settings.Save(); UpdateCapture(); });
         var login = Check("登录时启动", Settings.LaunchAtLogin, v => Settings.LaunchAtLogin = v);
         var host = new TextBox { Width = 300, PlaceholderText = "找不到设备？输入 IP 地址，多台用逗号分隔", Text = settings.Host };
         host.TextChanged += (_, _) => { client!.Host = settings.Host = host.Text; };
         host.Leave += (_, _) => settings.Save();
+        var nameLabel = new Label { Text = "在 iPhone 上显示为", AutoSize = true, Margin = new Padding(3, 8, 3, 0) };
+        var name = new TextBox { Width = 300, PlaceholderText = Environment.MachineName, Text = settings.Name };
+        name.TextChanged += (_, _) =>
+        {
+            settings.Name = name.Text;
+            SetPairing(pairing with { Name = settings.DisplayName });
+        };
+        name.Leave += (_, _) => settings.Save();
         var copy = new Button { Text = "复制配对链接", AutoSize = true };
         copy.Click += (_, _) => Clipboard.SetText(pairing.Url);
-        using var qr = QRCodeGenerator.GenerateQrCode(pairing.Url, QRCodeGenerator.ECCLevel.M);
-        var code = new PictureBox
+        var reset = new Button { Text = "重置配对码…", AutoSize = true };
+        reset.Click += (_, _) =>
         {
-            Size = new Size(300, 300), SizeMode = PictureBoxSizeMode.Zoom,
-            Image = Image.FromStream(new MemoryStream(new PngByteQRCode(qr).GetGraphic(8))),
+            if (MessageBox.Show(this, "已配对的 iPhone / iPad 都会断开，要重新扫描新的二维码才能继续接收。配对码泄露时使用。",
+                    "重置配对码？", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+            SetPairing(pairing.Rekeyed());
+            Settings.SaveIdentity(pairing);
         };
+        var buttons = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty };
+        buttons.Controls.AddRange([copy, reset]);
         var hint = new Label { Text = "在 iPhone 的 BTMix 中扫描。此码等同密码，请勿外传。", AutoSize = true, MaximumSize = new Size(300, 0) };
         var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(16) };
-        panel.Controls.AddRange([title, detail, level, devices, sending, mute, stay, login, code, hint, copy, host]);
+        panel.Controls.AddRange([title, detail, level, devices, sending, mute, stay, login, nameLabel, name, code, hint, buttons, host]);
         Controls.Add(panel);
 
         var menu = new ContextMenuStrip();
@@ -88,8 +101,26 @@ sealed class MainWindow : Form
             if (retryAt != 0 && Environment.TickCount64 > retryAt) UpdateCapture();
         };
         timer.Start();
+        ShowCode();
         Render();
         client.Start();
+    }
+
+    readonly PictureBox code = new() { Size = new Size(300, 300), SizeMode = PictureBoxSizeMode.Zoom };
+
+    void SetPairing(Pairing p)
+    {
+        pairing = p;
+        client.SetPairing(p);
+        ShowCode();
+    }
+
+    void ShowCode()
+    {
+        using var qr = QRCodeGenerator.GenerateQrCode(pairing.Url, QRCodeGenerator.ECCLevel.M);
+        var old = code.Image;
+        code.Image = Image.FromStream(new MemoryStream(new PngByteQRCode(qr).GetGraphic(8)));
+        old?.Dispose();
     }
 
     static CheckBox Check(string text, bool value, Action<bool> set)

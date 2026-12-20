@@ -71,6 +71,10 @@ public sealed record Pairing(ulong Id, string Name, byte[] Key)
 {
     public static Pairing Generate(string name) => new(Wire.Random64() | 1, name, RandomNumberGenerator.GetBytes(32));
 
+    /// Same sender ID with a new key: devices that scanned the old code stop working,
+    /// and scanning the new one updates the existing entry on the device.
+    public Pairing Rekeyed() => this with { Key = RandomNumberGenerator.GetBytes(32) };
+
     public string Url => $"btmix://pair?id={Id:x16}&key={Convert.ToBase64String(Key).TrimEnd('=').Replace('+', '-').Replace('/', '_')}&name={Uri.EscapeDataString(Name)}";
 
     public static Pairing? Parse(string url)

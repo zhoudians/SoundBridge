@@ -14,6 +14,9 @@ sealed class Settings
     public bool MuteLocal { get; set; } = true;
     public bool StayMuted { get; set; }
     public string Host { get; set; } = "";
+    /// Shown on the iPhones. Empty uses the computer's name.
+    public string Name { get; set; } = "";
+    public string DisplayName => string.IsNullOrWhiteSpace(Name) ? Environment.MachineName : Name.Trim();
     /// iPhones / iPads (by receiver ID) this PC does not send to. New devices are sent to by default.
     public List<string> Excluded { get; set; } = [];
 
@@ -30,19 +33,25 @@ sealed class Settings
     }
 
     /// The pairing key is encrypted for the current Windows user.
-    public static Pairing Identity()
+    static string IdentityPath => Path.Combine(Folder, "identity.bin");
+
+    public static Pairing Identity(string name)
     {
-        var path = Path.Combine(Folder, "identity.bin");
         try
         {
-            var url = Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser));
-            if (Pairing.Parse(url) is { } p) return p with { Name = Environment.MachineName };
+            var url = Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(IdentityPath), null, DataProtectionScope.CurrentUser));
+            if (Pairing.Parse(url) is { } p) return p with { Name = name };
         }
         catch (Exception e) when (e is IOException or CryptographicException) { }
-        var made = Pairing.Generate(Environment.MachineName);
-        Directory.CreateDirectory(Folder);
-        File.WriteAllBytes(path, ProtectedData.Protect(Encoding.UTF8.GetBytes(made.Url), null, DataProtectionScope.CurrentUser));
+        var made = Pairing.Generate(name);
+        SaveIdentity(made);
         return made;
+    }
+
+    public static void SaveIdentity(Pairing p)
+    {
+        Directory.CreateDirectory(Folder);
+        File.WriteAllBytes(IdentityPath, ProtectedData.Protect(Encoding.UTF8.GetBytes(p.Url), null, DataProtectionScope.CurrentUser));
     }
 
     public static bool LaunchAtLogin

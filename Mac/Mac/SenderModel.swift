@@ -12,7 +12,7 @@ final class PeakMeter: Sendable {
 
 @MainActor @Observable
 final class SenderModel {
-    let pairing: Pairing
+    private(set) var pairing: Pairing
     private(set) var state = SenderClient.State()
     private(set) var captureError: String?
     private(set) var capturing = false
@@ -22,6 +22,19 @@ final class SenderModel {
     var muteLocal: Bool { didSet { save(muteLocal, "muteLocal"); restartCapture() } }
     var stayMuted: Bool { didSet { save(stayMuted, "stayMuted"); updateCapture() } }
     var host: String { didSet { UserDefaults.standard.set(host, forKey: "host") } }
+    /// Shown on the iPhones. Empty uses the computer's name.
+    var displayName: String {
+        didSet {
+            UserDefaults.standard.set(displayName, forKey: "displayName")
+            pairing.name = Self.name(displayName)
+            client.setPairing(pairing)
+        }
+    }
+    static var computerName: String { Host.current().localizedName ?? "Mac" }
+    private static func name(_ n: String) -> String {
+        let t = n.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? computerName : t
+    }
     /// Devices this Mac does not send to, by receiver ID. New devices are sent to by default.
     private(set) var excluded: Set<String>
     var launchAtLogin: Bool {
@@ -42,10 +55,12 @@ final class SenderModel {
         muteLocal = d.bool(forKey: "muteLocal")
         stayMuted = d.bool(forKey: "stayMuted")
         host = d.string(forKey: "host") ?? ""
+        displayName = d.string(forKey: "displayName") ?? ""
         excluded = Set(d.stringArray(forKey: "excluded") ?? [])
         launchAtLogin = SMAppService.mainApp.status == .enabled
-        pairing = IdentityStore.loadOrCreate()
-        let client = SenderClient(pairing: pairing), meter = meter
+        let identity = IdentityStore.loadOrCreate(name: Self.name(d.string(forKey: "displayName") ?? ""))
+        pairing = identity
+        let client = SenderClient(pairing: identity), meter = meter
         self.client = client
         capture = SystemAudioCapture { pcm, peak in meter.put(peak); client.send(pcm) }
         client.onState = { [weak self] s in
@@ -76,6 +91,13 @@ final class SenderModel {
         client.setExcluded(excluded)
     }
     func applyHost() { client.setHost(host) }
+
+    /// New key, same ID: every device has to scan the new code; scanning updates its existing entry.
+    func resetPairing() {
+        pairing = pairing.rekeyed()
+        IdentityStore.save(pairing)
+        client.setPairing(pairing)
+    }
     func shutdown() { capture.stop(); client.stop() }
 
     private func save(_ v: Bool, _ key: String) { UserDefaults.standard.set(v, forKey: key) }
@@ -106,8 +128,7 @@ enum IdentityStore {
         kSecClass: kSecClassGenericPassword, kSecAttrService: "BTMix Sender", kSecAttrAccount: "identity",
     ]
 
-    static func loadOrCreate() -> Pairing {
-        let name = Host.current().localizedName ?? "Mac"
+    static func loadOrCreate(name: String) -> Pairing {
         var q = query
         q[kSecReturnData] = true
         var out: CFTypeRef?
@@ -121,5 +142,14 @@ enum IdentityStore {
         q[kSecValueData] = try? JSONEncoder().encode(p)
         SecItemAdd(q as CFDictionary, nil)
         return p
+    }
+
+    static func save(_ p: Pairing) {
+        guard let data = try? JSONEncoder().encode(p) else { return }
+        if SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary) == errSecItemNotFound {
+            var q = query
+            q[kSecValueData] = data
+            SecItemAdd(q as CFDictionary, nil)
+        }
     }
 }

@@ -48,7 +48,7 @@ public final class SenderClient: @unchecked Sendable {
         var key: String { status?.id ?? "\(endpoint)" }
     }
 
-    private let pairing: Pairing
+    private var pairing: Pairing
     private let queue = DispatchQueue(label: "btmix.sender", qos: .userInteractive)
     private var browser: NWBrowser?
     private var discovered: [NWEndpoint] = []
@@ -89,6 +89,20 @@ public final class SenderClient: @unchecked Sendable {
     /// Receivers (by `Receiver.id`) that should get no audio. They stay connected and listed.
     public func setExcluded(_ ids: Set<String>) {
         queue.async { self.excluded = ids; self.publish() }
+    }
+
+    /// Changes the name shown on receivers, or the key after `Pairing.rekeyed()`.
+    /// A new key ends every session; devices without the new code then report "not paired".
+    public func setPairing(_ p: Pairing) {
+        queue.async {
+            guard p.id != self.pairing.id || p.key != self.pairing.key else { self.pairing = p; return }
+            for l in self.links.values where l.session != nil { self.send(.bye, Data(), on: l) }
+            self.links.values.forEach { l in self.queue.asyncAfter(deadline: .now() + 0.1) { l.connection.cancel() } }
+            self.links = [:]
+            self.aliases = [:]
+            self.pairing = p
+            self.tick()
+        }
     }
 
     public func stop() {
