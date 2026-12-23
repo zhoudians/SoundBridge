@@ -1,3 +1,5 @@
+<img src="Mac/Mac/Assets.xcassets/AppIcon.appiconset/icon-128@2x.png" width="112" alt="SoundBridge">
+
 # SoundBridge 发送端（Mac / Windows）
 
 耳机只连 iPhone，Mac 和 Windows 的声音经局域网发到 iPhone，与 iPhone 自身的声音一起播放。
