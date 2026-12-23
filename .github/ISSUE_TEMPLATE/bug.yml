@@ -1,0 +1,32 @@
+name: 问题反馈 / Bug report
+description: 连不上、断音、延迟等 / Connection, dropouts, latency, etc.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **请不要贴配对二维码或 `btmix://` 链接，里面有密钥。** 如果已经贴了，请在电脑端点“重置配对码”。
+        **Do not post your pairing QR code or `btmix://` link: it contains a secret key.** If you already did, use “Reset Pairing Code” on the computer.
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么？ / What happened?
+      description: 你在做什么，结果怎样？ / What were you doing, and what went wrong?
+    validations:
+      required: true
+  - type: dropdown
+    id: computer
+    attributes:
+      label: 电脑 / Computer
+      options: [Mac, Windows]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: 版本 / Versions
+      placeholder: macOS 15.2, iPhone 16 / iOS 18.4, SoundBridge 1.0
+  - type: input
+    id: headphones
+    attributes:
+      label: 耳机 / Headphones

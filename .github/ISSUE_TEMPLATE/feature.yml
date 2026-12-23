@@ -1,0 +1,19 @@
+name: 建议 / Suggestion
+description: 你遇到了什么不方便？ / What is getting in your way?
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **请不要贴配对二维码或 `btmix://` 链接，里面有密钥。** 如果已经贴了，请在电脑端点“重置配对码”。
+        **Do not post your pairing QR code or `btmix://` link: it contains a secret key.** If you already did, use “Reset Pairing Code” on the computer.
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么问题？ / What problem are you trying to solve?
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: 现在怎么应对？ / How do you deal with it today?

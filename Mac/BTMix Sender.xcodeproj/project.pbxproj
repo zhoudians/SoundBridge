@@ -82,11 +82,14 @@
 			};
 			buildConfigurationList = 2CA666E9AB7FD185F98B8152 /* Build configuration list for PBXProject "BTMix Sender" */;
 			compatibilityVersion = "Xcode 16.0";
-			developmentRegion = "zh-Hans";
+			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
-				"zh-Hans",
+				en,
 				Base,
+				"zh-Hans",
+				ja,
+				es,
 			);
 			mainGroup = FAD58DE7366495DB4650CFEF;
 			packageReferences = (
@@ -142,11 +145,14 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = YES; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				INFOPLIST_FILE = Mac.plist;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "SoundBridge Sender";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = app.btmix.sender;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = "SoundBridge Sender";
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
 			};
@@ -170,11 +176,14 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = YES; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				INFOPLIST_FILE = Mac.plist;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "SoundBridge Sender";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = app.btmix.sender;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = "SoundBridge Sender";
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
 			};

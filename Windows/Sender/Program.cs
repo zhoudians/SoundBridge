@@ -8,7 +8,7 @@ static class Program
     static void Main(string[] args)
     {
         using var single = new Mutex(true, @"Local\BTMixSender", out var first);
-        if (!first) { MessageBox.Show("BTMix 已在运行，请查看任务栏右侧的托盘图标。", "BTMix"); return; }
+        if (!first) { MessageBox.Show(L.T("SoundBridge is already running. Look for its icon in the notification area of the taskbar."), "SoundBridge"); return; }
         ApplicationConfiguration.Initialize();
         using var window = new MainWindow();
         _ = window.Handle;  // BeginInvoke needs a handle even when starting hidden
@@ -26,10 +26,10 @@ sealed class MainWindow : Form
     readonly DeviceWatcher watcher;
     readonly NotifyIcon tray;
     readonly System.Windows.Forms.Timer timer = new() { Interval = 100 };
-    readonly Label title = new() { AutoSize = true, Font = new Font("Microsoft YaHei UI", 12, FontStyle.Bold) };
+    readonly Label title = new() { AutoSize = true, Font = new Font(L.FontName, 12, FontStyle.Bold) };
     readonly Label detail = new() { AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = SystemColors.GrayText };
     readonly ProgressBar level = new() { Width = 300, Height = 8, Style = ProgressBarStyle.Continuous };
-    readonly CheckBox sending = new() { Text = "发送声音", AutoSize = true, Checked = true };
+    readonly CheckBox sending = new() { Text = L.T("Send Sound"), AutoSize = true, Checked = true };
     /// One checkbox per connected iPhone / iPad.
     readonly FlowLayoutPanel devices = new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
     SenderState state = SenderState.Empty;
@@ -39,9 +39,9 @@ sealed class MainWindow : Form
 
     public MainWindow()
     {
-        Text = "BTMix 发送端";
+        Text = L.T("SoundBridge Sender");
         using (var s = typeof(MainWindow).Assembly.GetManifestResourceStream("icon.ico")!) Icon = new Icon(s);
-        Font = new Font("Microsoft YaHei UI", 9);
+        Font = new Font(L.FontName, 9);
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -50,13 +50,13 @@ sealed class MainWindow : Form
         StartPosition = FormStartPosition.CenterScreen;
 
         pairing = Settings.Identity(settings.DisplayName);
-        var mute = Check("发送时让这台电脑静音", settings.MuteLocal, v => { settings.MuteLocal = v; settings.Save(); capture!.Stop(); UpdateCapture(); });
-        var stay = Check("断开后保持静音", settings.StayMuted, v => { settings.StayMuted = v; settings.Save(); UpdateCapture(); });
-        var login = Check("登录时启动", Settings.LaunchAtLogin, v => Settings.LaunchAtLogin = v);
-        var host = new TextBox { Width = 300, PlaceholderText = "找不到设备？输入 IP 地址，多台用逗号分隔", Text = settings.Host };
+        var mute = Check(L.T("Mute This Computer While Sending"), settings.MuteLocal, v => { settings.MuteLocal = v; settings.Save(); capture!.Stop(); UpdateCapture(); });
+        var stay = Check(L.T("Stay Muted After Disconnecting"), settings.StayMuted, v => { settings.StayMuted = v; settings.Save(); UpdateCapture(); });
+        var login = Check(L.T("Open at Sign-in"), Settings.LaunchAtLogin, v => Settings.LaunchAtLogin = v);
+        var host = new TextBox { Width = 300, PlaceholderText = L.T("Can't find a device? Enter its IP address; separate several with commas"), Text = settings.Host };
         host.TextChanged += (_, _) => { client!.Host = settings.Host = host.Text; };
         host.Leave += (_, _) => settings.Save();
-        var nameLabel = new Label { Text = "在 iPhone 上显示为", AutoSize = true, Margin = new Padding(3, 8, 3, 0) };
+        var nameLabel = new Label { Text = L.T("Name Shown on iPhone"), AutoSize = true, Margin = new Padding(3, 8, 3, 0) };
         var name = new TextBox { Width = 300, PlaceholderText = Environment.MachineName, Text = settings.Name };
         name.TextChanged += (_, _) =>
         {
@@ -64,27 +64,27 @@ sealed class MainWindow : Form
             SetPairing(pairing with { Name = settings.DisplayName });
         };
         name.Leave += (_, _) => settings.Save();
-        var copy = new Button { Text = "复制配对链接", AutoSize = true };
+        var copy = new Button { Text = L.T("Copy Pairing Link"), AutoSize = true };
         copy.Click += (_, _) => Clipboard.SetText(pairing.Url);
-        var reset = new Button { Text = "重置配对码…", AutoSize = true };
+        var reset = new Button { Text = L.T("Reset Pairing Code…"), AutoSize = true };
         reset.Click += (_, _) =>
         {
-            if (MessageBox.Show(this, "已配对的 iPhone / iPad 都会断开，要重新扫描新的二维码才能继续接收。配对码泄露时使用。",
-                    "重置配对码？", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+            if (MessageBox.Show(this, L.T("All paired iPhones and iPads will be disconnected and must scan the new QR code to receive again. Use this if the code has leaked."),
+                    L.T("Reset Pairing Code?"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
             SetPairing(pairing.Rekeyed());
             Settings.SaveIdentity(pairing);
         };
         var buttons = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty };
         buttons.Controls.AddRange([copy, reset]);
-        var hint = new Label { Text = "在 iPhone 的 BTMix 中扫描。此码等同密码，请勿外传。", AutoSize = true, MaximumSize = new Size(300, 0) };
+        var hint = new Label { Text = L.T("Scan with SoundBridge on your iPhone. This code works like a password; don't share it."), AutoSize = true, MaximumSize = new Size(300, 0) };
         var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(16) };
         panel.Controls.AddRange([title, detail, level, devices, sending, mute, stay, login, nameLabel, name, code, hint, buttons, host]);
         Controls.Add(panel);
 
         var menu = new ContextMenuStrip();
-        menu.Items.Add("打开", null, (_, _) => Reveal());
-        menu.Items.Add("退出", null, (_, _) => Quit());
-        tray = new NotifyIcon { Icon = new Icon(Icon!, SystemInformation.SmallIconSize), Text = "BTMix", ContextMenuStrip = menu, Visible = true };
+        menu.Items.Add(L.T("Open"), null, (_, _) => Reveal());
+        menu.Items.Add(L.T("Quit"), null, (_, _) => Quit());
+        tray = new NotifyIcon { Icon = new Icon(Icon!, SystemInformation.SmallIconSize), Text = "SoundBridge", ContextMenuStrip = menu, Visible = true };
         tray.DoubleClick += (_, _) => Reveal();
 
         client = new SenderClient(pairing) { Host = settings.Host };
@@ -144,7 +144,7 @@ sealed class MainWindow : Form
         try { capture.Start(settings.MuteLocal); }
         catch (Exception e)
         {
-            detail.Text = $"无法采集声音：{e.Message}";
+            detail.Text = L.T("Can't capture sound: {0}", e.Message);
             retryAt = Environment.TickCount64 + 3000;
         }
     }
@@ -153,16 +153,16 @@ sealed class MainWindow : Form
     {
         var rs = state.Receivers;
         var on = rs.Where(r => r.Sending).ToList();
-        title.Text = rs.Count == 0 ? (state.Unpaired > 0 ? "等待配对" : "正在查找 iPhone / iPad")
-            : !sending.Checked ? "已暂停发送"
-            : on.Count == 0 ? "没有在发送"
-            : on.Count == 1 ? $"正在发送到 {on[0].Name}" : $"正在发送到 {on.Count} 台设备";
+        title.Text = rs.Count == 0 ? (state.Unpaired > 0 ? L.T("Waiting to Pair") : L.T("Looking for iPhone / iPad"))
+            : !sending.Checked ? L.T("Sending Paused")
+            : on.Count == 0 ? L.T("Not Sending")
+            : on.Count == 1 ? L.T("Sending to {0}", on[0].Name) : L.T("Sending to {0} devices", on.Count);
         detail.Text = rs.Count == 0
-            ? (state.Unpaired > 0 ? "找到了设备，请用它扫描下面的二维码" : "请在 iPhone 或 iPad 上打开 BTMix，并连接同一局域网")
-            : (rs.All(r => r.Selected) ? "勾选要发送的设备" : "未勾选的设备收不到声音")
-              + (state.Unpaired > 0 ? $" · 另有 {state.Unpaired} 台未配对" : "");
+            ? (state.Unpaired > 0 ? L.T("Device found. Scan the QR code below with it.") : L.T("Open SoundBridge on your iPhone or iPad and join the same network."))
+            : (rs.All(r => r.Selected) ? L.T("Check the devices to send to") : L.T("Unchecked devices get no sound"))
+              + (state.Unpaired > 0 ? " · " + L.T("{0} more not paired", state.Unpaired) : "");
         RenderDevices();
-        var t = "BTMix - " + title.Text;
+        var t = "SoundBridge - " + title.Text;
         tray.Text = t.Length > 63 ? t[..63] : t;
     }
 
@@ -172,7 +172,7 @@ sealed class MainWindow : Form
         devices.Controls.Clear();
         foreach (var r in state.Receivers)
         {
-            var status = !r.Selected ? "不发送" : !r.Enabled ? "对方已关闭此来源" : $"缓冲 {r.BufferMs:0} ms · 丢包 {r.Lost}";
+            var status = !r.Selected ? L.T("Not sending") : !r.Enabled ? L.T("Turned off on the device") : L.T("Buffer {0:0} ms · Lost {1}", r.BufferMs, r.Lost);
             var c = new CheckBox { Text = $"{r.Name}    {status}", AutoSize = true, Checked = r.Selected };
             var id = r.Id;
             c.CheckedChanged += (_, _) =>

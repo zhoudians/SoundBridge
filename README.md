@@ -1,8 +1,12 @@
-# BTMix 发送端（Mac / Windows）
+# SoundBridge 发送端（Mac / Windows）
 
 耳机只连 iPhone，Mac 和 Windows 的声音经局域网发到 iPhone，与 iPhone 自身的声音一起播放。
-本仓库是电脑端（发送端）；iPhone 端 BTMix 请从 App Store 安装。
+本仓库是电脑端（发送端）；iPhone 端 SoundBridge 请从 App Store 安装。
 一台电脑可以同时发给多台 iPhone / iPad，在发送端勾选发给哪几台。
+
+**[下载 Mac / Windows 发送端](https://github.com/zhoudians/SoundBridge/releases/latest)** · [反馈问题](https://github.com/zhoudians/SoundBridge/issues/new/choose)
+
+*SoundBridge Sender streams your Mac or Windows PC's sound to the SoundBridge app on your iPhone or iPad over the local network. [Download](https://github.com/zhoudians/SoundBridge/releases/latest).*
 
 | 目录 | 内容 |
 |---|---|
@@ -25,3 +29,6 @@ IP 可写多个，用逗号分隔，可带端口：`"192.168.1.5, 192.168.1.6:47
 ## 已知限制
 - 只传声音，不传麦克风。
 - 连接断开时电脑默认恢复外放；可在发送端开启"断开后保持静音"。
+
+## 许可证
+本仓库（电脑端与协议）采用 [MIT](LICENSE) 许可证。iPhone / iPad App 不开源，不在本仓库中。

@@ -5,8 +5,8 @@ import CoreAudio
 /// While it runs the Mac's own output can be silenced; stopping restores it.
 final class SystemAudioCapture: @unchecked Sendable {
     struct Failure: LocalizedError {
-        let step: String, code: OSStatus
-        var errorDescription: String? { "\(step)失败（\(code)）" }
+        let step: LocalizedStringResource, code: OSStatus
+        var errorDescription: String? { String(localized: "\(String(localized: step)) failed (\(code))") }
     }
 
     private let queue = DispatchQueue(label: "btmix.capture", qos: .userInteractive)
@@ -28,19 +28,19 @@ final class SystemAudioCapture: @unchecked Sendable {
         stop()
         do {
             let d = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
-            d.name = "BTMix"
+            d.name = "SoundBridge"
             d.isPrivate = true
             d.muteBehavior = muteLocal ? .mutedWhenTapped : .unmuted
-            try check(AudioHardwareCreateProcessTap(d, &tap), "创建系统声音采集")
+            try check(AudioHardwareCreateProcessTap(d, &tap), "Create system audio tap")
 
             var format = AudioStreamBasicDescription()
             var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
             var a = Self.address(kAudioTapPropertyFormat)
-            try check(AudioObjectGetPropertyData(tap, &a, 0, nil, &size, &format), "读取采集格式")
+            try check(AudioObjectGetPropertyData(tap, &a, 0, nil, &size, &format), "Read capture format")
 
             let (outputID, uid) = try Self.defaultOutput()
             let config: [String: Any] = [
-                kAudioAggregateDeviceNameKey: "BTMix",
+                kAudioAggregateDeviceNameKey: "SoundBridge",
                 kAudioAggregateDeviceUIDKey: UUID().uuidString,
                 kAudioAggregateDeviceMainSubDeviceKey: uid,
                 kAudioAggregateDeviceIsPrivateKey: true,
@@ -49,7 +49,7 @@ final class SystemAudioCapture: @unchecked Sendable {
                 kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: d.uuid.uuidString,
                                                    kAudioSubTapDriftCompensationKey: true]],
             ]
-            try check(AudioHardwareCreateAggregateDevice(config as CFDictionary, &device), "创建采集设备")
+            try check(AudioHardwareCreateAggregateDevice(config as CFDictionary, &device), "Create capture device")
             var frames: UInt32 = 240
             a = Self.address(kAudioDevicePropertyBufferFrameSize)
             AudioObjectSetPropertyData(device, &a, 0, nil, 4, &frames)  // a preference; ignore refusal
@@ -59,17 +59,17 @@ final class SystemAudioCapture: @unchecked Sendable {
             var rate = 0.0
             size = UInt32(MemoryLayout<Double>.size)
             a = Self.address(kAudioDevicePropertyNominalSampleRate)
-            try check(AudioObjectGetPropertyData(device, &a, 0, nil, &size, &rate), "读取采样率")
+            try check(AudioObjectGetPropertyData(device, &a, 0, nil, &size, &rate), "Read sample rate")
             if rate > 0 { format.mSampleRate = rate }
             let handler = onFormatChange
             let listener: AudioObjectPropertyListenerBlock = { _, _ in handler?() }
-            try check(AudioObjectAddPropertyListenerBlock(outputID, &a, .main, listener), "监听采样率")
+            try check(AudioObjectAddPropertyListenerBlock(outputID, &a, .main, listener), "Watch sample rate")
             watched = outputID
             rateListener = listener
 
             guard let input = AVAudioFormat(streamDescription: &format),
                   let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48000, channels: 2, interleaved: true),
-                  let converter = AVAudioConverter(from: input, to: target) else { throw Failure(step: "转换声音格式", code: -1) }
+                  let converter = AVAudioConverter(from: input, to: target) else { throw Failure(step: "Convert audio format", code: -1) }
             let output = self.output
             try check(AudioDeviceCreateIOProcIDWithBlock(&proc, device, queue) { _, data, _, _, _ in
                 guard let source = AVAudioPCMBuffer(pcmFormat: input, bufferListNoCopy: data), source.frameLength > 0,
@@ -86,8 +86,8 @@ final class SystemAudioCapture: @unchecked Sendable {
                 let samples = UnsafeBufferPointer(start: converted.int16ChannelData![0], count: n)
                 let peak = samples.reduce(0) { max($0, abs(Int32($1))) }
                 output(Data(buffer: samples), Float(peak) / 32768)
-            }, "创建采集回调")
-            try check(AudioDeviceStart(device, proc), "启动采集")
+            }, "Create capture callback")
+            try check(AudioDeviceStart(device, proc), "Start capture")
         } catch {
             stop()
             throw error
@@ -122,12 +122,12 @@ final class SystemAudioCapture: @unchecked Sendable {
         var size = UInt32(MemoryLayout<AudioObjectID>.size)
         var a = address(kAudioHardwarePropertyDefaultOutputDevice)
         var err = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &id)
-        guard err == noErr, id != kAudioObjectUnknown else { throw Failure(step: "查找输出设备", code: err) }
+        guard err == noErr, id != kAudioObjectUnknown else { throw Failure(step: "Find output device", code: err) }
         var uid: Unmanaged<CFString>?
         size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         a = address(kAudioDevicePropertyDeviceUID)
         err = AudioObjectGetPropertyData(id, &a, 0, nil, &size, &uid)
-        guard err == noErr, let uid else { throw Failure(step: "读取输出设备", code: err) }
+        guard err == noErr, let uid else { throw Failure(step: "Read output device", code: err) }
         return (id, uid.takeRetainedValue() as String)
     }
 
@@ -135,7 +135,7 @@ final class SystemAudioCapture: @unchecked Sendable {
         .init(mSelector: s, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     }
 
-    private func check(_ code: OSStatus, _ step: String) throws {
+    private func check(_ code: OSStatus, _ step: LocalizedStringResource) throws {
         if code != noErr { throw Failure(step: step, code: code) }
     }
 }
