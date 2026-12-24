@@ -36,25 +36,25 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Capture the sound this Mac is playing and send it to your iPhone."
+            "value": "Capture the sound this Mac is playing and send it to your iPhone or iPad."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "采集这台 Mac 正在播放的声音，并发送到你的 iPhone。"
+            "value": "采集这台 Mac 正在播放的声音，并发送到你的 iPhone 或 iPad。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この Mac で再生中の音をキャプチャして、iPhone に送信します。"
+            "value": "この Mac で再生中の音をキャプチャして、iPhone または iPad に送信します。"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Capturar el sonido que reproduce este Mac y enviarlo a tu iPhone."
+            "value": "Capturar el sonido que reproduce este Mac y enviarlo a tu iPhone o iPad."
           }
         }
       }
@@ -65,25 +65,25 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Find your iPhone on the local network and send sound to it."
+            "value": "Find your iPhone or iPad on the local network and send sound to it."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在局域网中查找你的 iPhone 并发送声音。"
+            "value": "在局域网中查找你的 iPhone 或 iPad 并发送声音。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ローカルネットワーク上の iPhone を見つけて音を送信します。"
+            "value": "ローカルネットワーク上の iPhone や iPad を見つけて音を送信します。"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Buscar tu iPhone en la red local y enviarle sonido."
+            "value": "Buscar tu iPhone o iPad en la red local y enviarle sonido."
           }
         }
       }

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -30,7 +31,7 @@ public sealed record SenderState(IReadOnlyList<ReceiverInfo> Receivers, int Unpa
 /// Every receiver gets its own session.
 public sealed class SenderClient : IDisposable
 {
-    sealed record Status(string name, bool enabled, double bufferMs, int lost, string? id);
+    sealed record Status(string name, bool enabled, double bufferMs, int lost, string? id, long? t, long? clock, double? need);
     sealed class Session(ulong id, AesGcm tx, AesGcm rx)
     {
         public readonly ulong Id = id;
@@ -47,6 +48,10 @@ public sealed class SenderClient : IDisposable
         public Status? Status;
         public long LastHeard, LastUnknown = long.MinValue / 2;
         public ulong Frame;
+        /// Clock comparisons of the last minute, receiver minus sender.
+        public readonly Queue<(long RoundTrip, long Offset, long At)> Clocks = new();
+        /// The most trustworthy one: half the round trip bounds its error, plus what two clocks may drift apart since (50 ppm).
+        public (long RoundTrip, long Offset, long At) BestClock(long now) => Clocks.MinBy(c => c.RoundTrip / 2.0 + (now - c.At) * 5e-5);
         public string Key => Status?.id ?? Peer.ToString();
     }
 
@@ -61,6 +66,12 @@ public sealed class SenderClient : IDisposable
     HashSet<string> excluded = [];
     SenderState state = SenderState.Empty;
     int filled, quiet;
+    bool sync = true;
+    /// When the next audio packet is due to be sent, smoothed: capture delivers in lumps.
+    double? nextSend;
+
+    /// This computer's monotonic clock in microseconds.
+    static long Now() => (long)Stopwatch.GetElapsedTime(0).TotalMicroseconds;
 
     /// Raised on a worker thread.
     public event Action<SenderState>? StateChanged;
@@ -81,6 +92,7 @@ public sealed class SenderClient : IDisposable
         _ = Task.Run(ReceiveLoop);
         _ = Task.Run(PingLoop);
         _ = Task.Run(ConnectLoop);
+        _ = Task.Run(SyncLoop);
     }
 
     /// Receivers (by <see cref="ReceiverInfo.Id"/>) that should get no audio. They stay connected and listed.
@@ -88,6 +100,12 @@ public sealed class SenderClient : IDisposable
     {
         lock (gate) excluded = [.. ids];
         Publish();
+    }
+
+    /// Whether several receivers play in step. They then all wait for the slowest one.
+    public void SetSync(bool on)
+    {
+        lock (gate) { sync = on; Ping(links.Values.Where(l => l.Session != null)); }
     }
 
     /// Changes the name shown on receivers, or the key after <see cref="Pairing.Rekeyed"/>.
@@ -118,11 +136,22 @@ public sealed class SenderClient : IDisposable
                 {
                     if (l.Session == null) continue;
                     if (now - l.LastHeard > 4000) Drop(l);  // its address may have changed; resolve again
-                    else Send(l, PacketType.Ping, Ping());
                 }
+                Ping(links.Values.Where(l => l.Session != null));
             }
             Publish();
             try { await Task.Delay(1000, stop.Token); } catch (OperationCanceledException) { return; }
+        }
+    }
+
+    /// Compares clocks more often while there are devices to keep together.
+    async Task SyncLoop()
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            try { await Task.Delay(250, stop.Token); } catch (OperationCanceledException) { return; }
+            lock (gate)
+                if (SyncLinks() is { Count: > 1 } to) Ping(to);
         }
     }
 
@@ -173,7 +202,38 @@ public sealed class SenderClient : IDisposable
         return found;
     }
 
-    byte[] Ping() => JsonSerializer.SerializeToUtf8Bytes(new { name = pairing.Name });
+    /// Call with the gate held.
+    List<Link> Targets() => links.Values.Where(l => l.Session != null && l.Status?.enabled == true && !excluded.Contains(l.Key)).ToList();
+
+    /// Receivers to keep in step; empty when off. Those too old to synchronize play on their own.
+    List<Link> SyncLinks() => sync ? Targets().Where(l => l.Status?.need != null).ToList() : [];
+
+    /// Also carries the schedule for synchronized playback: every device is told, in its own clock,
+    /// when to let the next packet be heard. That moment is set by the device that needs longest.
+    /// Call with the gate held.
+    void Ping(IEnumerable<Link> to)
+    {
+        var ready = SyncLinks().Where(l => l.Clocks.Count > 2).ToList();
+        double? due = null;
+        var now = Now();
+        if (ready.Count > 1 && nextSend is { } n && now - n < 1_000_000)
+            due = n + Math.Min(ready.Max(l => l.Status!.need!.Value * 1000 + l.BestClock(now).RoundTrip / 2.0), 600_000);
+        foreach (var l in to.ToList())
+        {
+            long? frame = null, at = null;
+            if (due is { } d && ready.Contains(l)) (frame, at) = ((long)l.Frame, (long)d + l.BestClock(now).Offset);
+            Send(l, PacketType.Ping, JsonSerializer.SerializeToUtf8Bytes(new { name = pairing.Name, t = Now(), frame, at }));
+        }
+    }
+
+    void Schedule()
+    {
+        double now = Now(), n = nextSend ?? now;
+        n = Math.Abs(now - n) > 100_000 ? now : n + (now - n) * 0.002;
+        nextSend = n + Wire.FramesPerPacket / 48000.0 * 1e6;
+    }
+
+    byte[] Greeting() => JsonSerializer.SerializeToUtf8Bytes(new { name = pairing.Name });
 
     void Drop(Link l)
     {
@@ -190,7 +250,7 @@ public sealed class SenderClient : IDisposable
         var id = Wire.Random64();
         l.Hello = id;
         using var key = Wire.Key(pairing.Key, "btmix1 hello", id);
-        Transmit(Wire.Seal(new(PacketType.Hello, 0, pairing.Id, id, Wire.Random64()), Ping(), key), to);
+        Transmit(Wire.Seal(new(PacketType.Hello, 0, pairing.Id, id, Wire.Random64()), Greeting(), key), to);
     }
 
     async Task ReceiveLoop()
@@ -210,6 +270,7 @@ public sealed class SenderClient : IDisposable
 
     void Handle(ReadOnlySpan<byte> p)
     {
+        var now = Now();
         if (Header.Parse(p) is not { } h || h.SenderId != pairing.Id) return;
         lock (gate)
         {
@@ -230,13 +291,19 @@ public sealed class SenderClient : IDisposable
                     l.LastHeard = Environment.TickCount64;
                     l.LastUnknown = long.MinValue / 2;
                     l.Frame = 0;
-                    Send(l, PacketType.Ping, Ping());
+                    l.Clocks.Clear();
+                    Ping([l]);
                     return;
                 case PacketType.Status when Find(l => l.Session is { } s && s.Id == h.SessionId && h.Counter > s.LastStatus) is { } l:
                     if (Wire.Open(p, h, l.Session!.Rx) is not { } body) return;
                     l.Session.LastStatus = h.Counter;
                     l.LastHeard = Environment.TickCount64;
                     l.Status = JsonSerializer.Deserialize<Status>(body);
+                    if (l.Status is { t: { } t, clock: { } clock } && now >= t && now - t < 1_000_000)
+                    {
+                        if (l.Clocks.Count == 240) l.Clocks.Dequeue();
+                        l.Clocks.Enqueue((now - t, clock - (t + now) / 2, now));
+                    }
                     // A receiver keeps one session per sender, so it just dropped any other link to it.
                     if (l.Status?.id is { } rid)
                     {
@@ -261,7 +328,7 @@ public sealed class SenderClient : IDisposable
     {
         lock (gate)
         {
-            var targets = links.Values.Where(l => l.Session != null && l.Status?.enabled == true && !excluded.Contains(l.Key)).ToList();
+            var targets = Targets();
             if (targets.Count == 0) { filled = 0; return; }
             while (pcm.Length > 0)
             {
@@ -271,6 +338,7 @@ public sealed class SenderClient : IDisposable
                 filled += n;
                 if (filled < pending.Length) return;
                 filled = 0;
+                Schedule();
                 // After a second of digital silence stop transmitting to spare the phones' radios.
                 quiet = pending.AsSpan().ContainsAnyExcept((byte)0) ? 0 : quiet + 1;
                 foreach (var l in targets)

@@ -111,24 +111,24 @@
         }
       }
     },
-    "Can’t Find Your iPhone?": {
+    "Can’t Find Your Device?": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "找不到 iPhone？"
+            "value": "找不到设备？"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone が見つからない場合"
+            "value": "デバイスが見つからない場合"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "¿No encuentras tu iPhone?"
+            "value": "¿No encuentras tu dispositivo?"
           }
         }
       }
@@ -353,24 +353,24 @@
         }
       }
     },
-    "Name Shown on iPhone": {
+    "Name Shown on Devices": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 iPhone 上显示为"
+            "value": "在设备上显示为"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone での表示名"
+            "value": "デバイスでの表示名"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nombre en el iPhone"
+            "value": "Nombre visible"
           }
         }
       }
@@ -463,24 +463,24 @@
         }
       }
     },
-    "Pair iPhone": {
+    "Pair iPhone / iPad": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "配对 iPhone"
+            "value": "配对 iPhone / iPad"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone とペアリング"
+            "value": "iPhone / iPad とペアリング"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Emparejar iPhone"
+            "value": "Emparejar iPhone / iPad"
           }
         }
       }
@@ -639,24 +639,24 @@
         }
       }
     },
-    "Scan with SoundBridge on your iPhone. This code works like a password; don’t share it.": {
+    "Scan with SoundBridge on your iPhone or iPad. Only let people you trust scan it: they can hear this computer.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 iPhone 的 SoundBridge 中扫描。此码等同密码，请勿外传。"
+            "value": "用 iPhone 或 iPad 上的 SoundBridge 扫描。只给你信任的人扫，扫过的人能听到这台电脑的声音。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone の SoundBridge でスキャンしてください。このコードはパスワードと同じです。他人に共有しないでください。"
+            "value": "iPhone または iPad の SoundBridge でスキャンしてください。スキャンした人はこのコンピュータの音を聴けるため、信頼できる人にだけ見せてください。"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Escanéalo con SoundBridge en tu iPhone. Este código funciona como una contraseña; no lo compartas."
+            "value": "Escanéalo con SoundBridge en tu iPhone o iPad. Muéstralo solo a personas de confianza: podrán oír este ordenador."
           }
         }
       }
@@ -965,6 +965,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dirección IP del iPhone / iPad"
+          }
+        }
+      }
+    },
+    "One computer can send to several iPhones and iPads.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一台电脑可以同时发给多台 iPhone 和 iPad。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 台のコンピュータから複数の iPhone や iPad に送れます。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un ordenador puede enviar a varios iPhone y iPad a la vez."
+          }
+        }
+      }
+    },
+    "Play in Sync on All Devices": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多台设备同步播放"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのデバイスで同期再生"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reproducir en sincronía"
           }
         }
       }

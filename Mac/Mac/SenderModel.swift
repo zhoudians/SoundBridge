@@ -21,6 +21,8 @@ final class SenderModel {
     var sending = true { didSet { updateCapture() } }
     var muteLocal: Bool { didSet { save(muteLocal, "muteLocal"); restartCapture() } }
     var stayMuted: Bool { didSet { save(stayMuted, "stayMuted"); updateCapture() } }
+    /// Keeps several devices in step, at the pace of the slowest.
+    var sync: Bool { didSet { save(sync, "sync"); client.setSync(sync) } }
     var host: String { didSet { UserDefaults.standard.set(host, forKey: "host") } }
     /// Shown on the iPhones. Empty uses the computer's name.
     var displayName: String {
@@ -51,9 +53,10 @@ final class SenderModel {
 
     init() {
         let d = UserDefaults.standard
-        d.register(defaults: ["muteLocal": true])
+        d.register(defaults: ["muteLocal": true, "sync": true])
         muteLocal = d.bool(forKey: "muteLocal")
         stayMuted = d.bool(forKey: "stayMuted")
+        sync = d.bool(forKey: "sync")
         host = d.string(forKey: "host") ?? ""
         displayName = d.string(forKey: "displayName") ?? ""
         excluded = Set(d.stringArray(forKey: "excluded") ?? [])
@@ -66,6 +69,7 @@ final class SenderModel {
         client.onState = { [weak self] s in
             Task { @MainActor in self?.state = s; self?.updateCapture() }
         }
+        client.setSync(sync)
         client.start(host: host, excluded: excluded)
         capture.onFormatChange = { [weak self] in
             Task { @MainActor in self?.restartCapture() }

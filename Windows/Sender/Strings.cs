@@ -49,7 +49,12 @@ static class L
             "找不到设备？输入 IP 地址，多台用逗号分隔",
             "デバイスが見つからない場合は IP アドレスを入力（複数はカンマ区切り）",
             "¿No encuentras un dispositivo? Escribe su IP; separa varias con comas"),
-        ["Name Shown on iPhone"] = ("在 iPhone 上显示为", "iPhone での表示名", "Nombre en el iPhone"),
+        ["Name Shown on Devices"] = ("在设备上显示为", "デバイスでの表示名", "Nombre visible"),
+        ["Play in Sync on All Devices"] = ("多台设备同步播放", "すべてのデバイスで同期再生", "Reproducir en sincronía"),
+        ["One computer can send to several iPhones and iPads."] = (
+            "一台电脑可以同时发给多台 iPhone 和 iPad。",
+            "1 台のコンピュータから複数の iPhone や iPad に送れます。",
+            "Un ordenador puede enviar a varios iPhone y iPad a la vez."),
         ["Copy Pairing Link"] = ("复制配对链接", "ペアリングリンクをコピー", "Copiar enlace de emparejamiento"),
         ["Reset Pairing Code…"] = ("重置配对码…", "ペアリングコードをリセット…", "Restablecer código de emparejamiento…"),
         ["All paired iPhones and iPads will be disconnected and must scan the new QR code to receive again. Use this if the code has leaked."] = (
@@ -57,10 +62,10 @@ static class L
             "ペアリング済みの iPhone / iPad はすべて切断され、新しい QR コードをスキャンするまで受信できなくなります。コードが漏れた場合に使用してください。",
             "Todos los iPhone y iPad emparejados se desconectarán y tendrán que escanear el nuevo código QR para volver a recibir. Úsalo si el código se ha filtrado."),
         ["Reset Pairing Code?"] = ("重置配对码？", "ペアリングコードをリセットしますか？", "¿Restablecer el código de emparejamiento?"),
-        ["Scan with SoundBridge on your iPhone. This code works like a password; don't share it."] = (
-            "在 iPhone 的 SoundBridge 中扫描。此码等同密码，请勿外传。",
-            "iPhone の SoundBridge でスキャンしてください。このコードはパスワードと同じです。他人に共有しないでください。",
-            "Escanéalo con SoundBridge en tu iPhone. Este código funciona como una contraseña; no lo compartas."),
+        ["Scan with SoundBridge on your iPhone or iPad. Only let people you trust scan it: they can hear this computer."] = (
+            "用 iPhone 或 iPad 上的 SoundBridge 扫描。只给你信任的人扫，扫过的人能听到这台电脑的声音。",
+            "iPhone または iPad の SoundBridge でスキャンしてください。スキャンした人はこのコンピュータの音を聴けるため、信頼できる人にだけ見せてください。",
+            "Escanéalo con SoundBridge en tu iPhone o iPad. Muéstralo solo a personas de confianza: podrán oír este ordenador."),
         ["Open"] = ("打开", "開く", "Abrir"),
         ["Quit"] = ("退出", "終了", "Salir"),
         ["Can't capture sound: {0}"] = ("无法采集声音：{0}", "音をキャプチャできません：{0}", "No se puede capturar el sonido: {0}"),

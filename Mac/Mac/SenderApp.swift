@@ -46,6 +46,13 @@ struct SenderView: View {
                         }
                         .toggleStyle(.checkbox)
                     }
+                    if model.state.receivers.count > 1 {
+                        Toggle("Play in Sync on All Devices", isOn: $model.sync)
+                    }
+                    if model.state.receivers.count == 1 {
+                        Text("One computer can send to several iPhones and iPads.").font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             if let e = model.captureError {
@@ -61,16 +68,16 @@ struct SenderView: View {
             Toggle("Mute This Mac While Sending", isOn: $model.muteLocal)
             Toggle("Stay Muted After Disconnecting", isOn: $model.stayMuted).disabled(!model.muteLocal)
             Toggle("Open at Login", isOn: $model.launchAtLogin)
-            LabeledContent("Name Shown on iPhone") {
+            LabeledContent("Name Shown on Devices") {
                 TextField(SenderModel.computerName, text: $model.displayName)
                     .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
             }
-            DisclosureGroup("Pair iPhone", isExpanded: $showCode) {
+            DisclosureGroup("Pair iPhone / iPad", isExpanded: $showCode) {
                 VStack(spacing: 8) {
                     if let i = Self.code(model.pairing.url) {
                         Image(nsImage: i).interpolation(.none).resizable().frame(width: 200, height: 200)
                     }
-                    Text("Scan with SoundBridge on your iPhone. This code works like a password; don’t share it.").font(.caption).foregroundStyle(.secondary)
+                    Text("Scan with SoundBridge on your iPhone or iPad. Only let people you trust scan it: they can hear this computer.").font(.caption).foregroundStyle(.secondary)
                     Button("Copy Pairing Link") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(model.pairing.url, forType: .string)
@@ -80,7 +87,7 @@ struct SenderView: View {
                 }
                 .frame(maxWidth: .infinity).padding(.top, 6)
             }
-            DisclosureGroup("Can’t Find Your iPhone?", isExpanded: $showMore) {
+            DisclosureGroup("Can’t Find Your Device?", isExpanded: $showMore) {
                 VStack(alignment: .leading, spacing: 4) {
                     TextField("iPhone / iPad IP address", text: $model.host).textFieldStyle(.roundedBorder)
                         .onSubmit { model.applyHost() }

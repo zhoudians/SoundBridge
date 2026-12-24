@@ -32,6 +32,10 @@ sealed class MainWindow : Form
     readonly CheckBox sending = new() { Text = L.T("Send Sound"), AutoSize = true, Checked = true };
     /// One checkbox per connected iPhone / iPad.
     readonly FlowLayoutPanel devices = new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
+    /// Shown while only one device is connected.
+    readonly Label several = new() { Text = L.T("One computer can send to several iPhones and iPads."), AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = SystemColors.GrayText, Visible = false };
+    /// Shown while several devices are connected.
+    readonly CheckBox sync = new() { Text = L.T("Play in Sync on All Devices"), AutoSize = true, Visible = false };
     SenderState state = SenderState.Empty;
     float peak;
     long retryAt;
@@ -56,7 +60,7 @@ sealed class MainWindow : Form
         var host = new TextBox { Width = 300, PlaceholderText = L.T("Can't find a device? Enter its IP address; separate several with commas"), Text = settings.Host };
         host.TextChanged += (_, _) => { client!.Host = settings.Host = host.Text; };
         host.Leave += (_, _) => settings.Save();
-        var nameLabel = new Label { Text = L.T("Name Shown on iPhone"), AutoSize = true, Margin = new Padding(3, 8, 3, 0) };
+        var nameLabel = new Label { Text = L.T("Name Shown on Devices"), AutoSize = true, Margin = new Padding(3, 8, 3, 0) };
         var name = new TextBox { Width = 300, PlaceholderText = Environment.MachineName, Text = settings.Name };
         name.TextChanged += (_, _) =>
         {
@@ -76,9 +80,9 @@ sealed class MainWindow : Form
         };
         var buttons = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty };
         buttons.Controls.AddRange([copy, reset]);
-        var hint = new Label { Text = L.T("Scan with SoundBridge on your iPhone. This code works like a password; don't share it."), AutoSize = true, MaximumSize = new Size(300, 0) };
+        var hint = new Label { Text = L.T("Scan with SoundBridge on your iPhone or iPad. Only let people you trust scan it: they can hear this computer."), AutoSize = true, MaximumSize = new Size(300, 0) };
         var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(16) };
-        panel.Controls.AddRange([title, detail, level, devices, sending, mute, stay, login, nameLabel, name, code, hint, buttons, host]);
+        panel.Controls.AddRange([title, detail, level, devices, several, sync, sending, mute, stay, login, nameLabel, name, code, hint, buttons, host]);
         Controls.Add(panel);
 
         var menu = new ContextMenuStrip();
@@ -89,6 +93,9 @@ sealed class MainWindow : Form
 
         client = new SenderClient(pairing) { Host = settings.Host };
         client.SetExcluded(settings.Excluded);
+        client.SetSync(settings.Sync);
+        sync.Checked = settings.Sync;
+        sync.CheckedChanged += (_, _) => { settings.Sync = sync.Checked; settings.Save(); client.SetSync(sync.Checked); };
         capture = new LoopbackCapture((pcm, n, p) => { client.SendPcm(pcm.AsSpan(0, n)); if (p > peak) peak = p; });
         capture.Failed += () => Ui(Recapture);
         watcher = new DeviceWatcher(() => Ui(Recapture));
@@ -184,6 +191,8 @@ sealed class MainWindow : Form
             devices.Controls.Add(c);
         }
         devices.Visible = state.Receivers.Count > 0;
+        several.Visible = state.Receivers.Count == 1;
+        sync.Visible = state.Receivers.Count > 1;
         devices.ResumeLayout();
     }
 

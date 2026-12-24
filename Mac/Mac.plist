@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 	<key>LSUIElement</key><true/>
-	<key>NSAudioCaptureUsageDescription</key><string>Capture the sound this Mac is playing and send it to your iPhone.</string>
-	<key>NSLocalNetworkUsageDescription</key><string>Find your iPhone on the local network and send sound to it.</string>
+	<key>NSAudioCaptureUsageDescription</key><string>Capture the sound this Mac is playing and send it to your iPhone or iPad.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>Find your iPhone or iPad on the local network and send sound to it.</string>
 	<key>NSBonjourServices</key><array><string>_btmix._udp</string></array>
 </dict></plist>

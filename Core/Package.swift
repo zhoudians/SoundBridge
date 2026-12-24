@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "BTMixCore",
-    platforms: [.macOS(.v15), .iOS(.v18)],
+    platforms: [.macOS(.v15), .iOS(.v17)],
     products: [.library(name: "BTMixCore", targets: ["BTMixCore"])],
     targets: [
         .target(name: "BTMixCore"),

@@ -10,6 +10,8 @@ public enum Wire {
     public static let headerSize = 32
     public static let version: UInt8 = 1
     static let magic: [UInt8] = Array("BTMX".utf8)
+    /// This device's monotonic clock in microseconds. Clocks of different devices share no zero point.
+    public static func now() -> Int64 { Int64(DispatchTime.now().uptimeNanoseconds / 1000) }
 }
 
 public enum PacketType: UInt8 {
@@ -158,7 +160,12 @@ public struct Pairing: Codable, Equatable, Sendable {
 /// Sender -> receiver, once per second. Also the HELLO payload.
 public struct PingMessage: Codable {
     public var name: String
-    public init(name: String) { self.name = name }
+    /// Sender's clock when this was sent; the receiver echoes it.
+    public var t: Int64?
+    /// Synchronized playback: `frame` is to be heard when the receiver's clock reads `at`. Absent when not synchronizing.
+    public var frame: Int64?
+    public var at: Int64?
+    public init(name: String, t: Int64? = nil) { self.name = name; self.t = t }
 }
 
 /// Receiver -> sender, in reply to each ping and whenever `enabled` changes.
@@ -170,6 +177,11 @@ public struct StatusMessage: Codable {
     /// Stable random ID of the receiving device, so a sender can tell devices apart and remember choices.
     /// Optional: older receivers leave it out.
     public var id: String?
+    /// The ping's `t`, and the receiver's own clock at that moment.
+    public var t: Int64?
+    public var clock: Int64?
+    /// How long after a packet arrives this device can have it heard, in ms: its buffer plus its output latency.
+    public var need: Double?
 
     public init(name: String, enabled: Bool, bufferMs: Double, lost: Int, id: String? = nil) {
         self.id = id

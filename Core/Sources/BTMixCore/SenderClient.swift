@@ -44,6 +44,12 @@ public final class SenderClient: @unchecked Sendable {
         var lastHeard = Date.distantPast
         var lastUnknown = Date.distantPast
         var frame: UInt64 = 0
+        /// Clock comparisons of the last minute, receiver minus sender.
+        var clocks: [(roundTrip: Int64, offset: Int64, at: Int64)] = []
+        /// The most trustworthy one: half the round trip bounds its error, plus what two clocks may drift apart since (50 ppm).
+        func bestClock(_ now: Int64) -> (roundTrip: Int64, offset: Int64, at: Int64)? {
+            clocks.min { Double($0.roundTrip) / 2 + Double(now - $0.at) * 5e-5 < Double($1.roundTrip) / 2 + Double(now - $1.at) * 5e-5 }
+        }
         init(_ e: NWEndpoint, _ c: NWConnection) { endpoint = e; connection = c }
         var key: String { status?.id ?? "\(endpoint)" }
     }
@@ -58,6 +64,10 @@ public final class SenderClient: @unchecked Sendable {
     private var aliases: [NWEndpoint: String] = [:]
     private var excluded: Set<String> = []
     private var timer: DispatchSourceTimer?
+    private var fastTimer: DispatchSourceTimer?
+    private var sync = true
+    /// When the next audio packet is due to be sent, smoothed: capture delivers in lumps.
+    private var nextSend: Double?
 
     private var pcm = Data()
     private var quietPackets = 0
@@ -77,6 +87,16 @@ public final class SenderClient: @unchecked Sendable {
             t.setEventHandler { [weak self = self] in self?.tick() }
             t.resume()
             self.timer = t
+            // Compare clocks more often while there are devices to keep together.
+            let f = DispatchSource.makeTimerSource(queue: self.queue)
+            f.schedule(deadline: .now() + 0.25, repeating: 0.25)
+            f.setEventHandler { [weak self = self] in
+                guard let self else { return }
+                let links = self.syncLinks
+                if links.count > 1 { self.ping(links) }
+            }
+            f.resume()
+            self.fastTimer = f
         }
     }
 
@@ -89,6 +109,11 @@ public final class SenderClient: @unchecked Sendable {
     /// Receivers (by `Receiver.id`) that should get no audio. They stay connected and listed.
     public func setExcluded(_ ids: Set<String>) {
         queue.async { self.excluded = ids; self.publish() }
+    }
+
+    /// Whether several receivers play in step. They then all wait for the slowest one.
+    public func setSync(_ on: Bool) {
+        queue.async { self.sync = on; self.ping(self.links.values.filter { $0.session != nil }) }
     }
 
     /// Changes the name shown on receivers, or the key after `Pairing.rekeyed()`.
@@ -110,6 +135,8 @@ public final class SenderClient: @unchecked Sendable {
             for l in links.values where l.session != nil { send(.bye, Data(), on: l) }
             timer?.cancel()
             timer = nil
+            fastTimer?.cancel()
+            fastTimer = nil
             browser?.cancel()
             links.values.forEach { l in queue.asyncAfter(deadline: .now() + 0.1) { l.connection.cancel() } }
             links = [:]
@@ -163,12 +190,11 @@ public final class SenderClient: @unchecked Sendable {
         for l in Array(links.values) {
             if l.session != nil, l.lastHeard.timeIntervalSinceNow < -4 {
                 drop(l)  // its address may have changed; resolve again
-            } else if l.session != nil {
-                send(.ping, try! JSONEncoder().encode(PingMessage(name: pairing.name)), on: l)
-            } else if !targets.contains(l.endpoint) {
+            } else if l.session == nil, !targets.contains(l.endpoint) {
                 drop(l)
             }
         }
+        ping(links.values.filter { $0.session != nil })
         let connected = connectedKeys
         for e in targets where links[e]?.session == nil {
             if let k = aliases[e], connected.contains(k) { continue }
@@ -215,6 +241,7 @@ public final class SenderClient: @unchecked Sendable {
     }
 
     private func handle(_ data: Data, _ l: Link) {
+        let now = Wire.now()
         guard links[l.endpoint] === l, let h = Header(data), h.senderID == pairing.id else { return }
         switch h.type {
         case .unknownSender where l.session == nil && l.hello == h.sessionID:
@@ -230,7 +257,8 @@ public final class SenderClient: @unchecked Sendable {
             l.lastHeard = Date()
             l.lastUnknown = .distantPast
             l.frame = 0
-            send(.ping, try! JSONEncoder().encode(PingMessage(name: pairing.name)), on: l)
+            l.clocks = []
+            ping([l])
         case .status:
             guard let s = l.session, s.id == h.sessionID, h.counter > s.lastStatus,
                   let body = Crypto.open(data, header: h, key: s.rx),
@@ -238,6 +266,9 @@ public final class SenderClient: @unchecked Sendable {
             l.session!.lastStatus = h.counter
             l.lastHeard = Date()
             l.status = m
+            if let t = m.t, let c = m.clock, now >= t, now - t < 1_000_000 {
+                l.clocks = l.clocks.suffix(239) + [(now - t, c - (t + now) / 2, now)]
+            }
             // A receiver keeps one session per sender, so it just dropped any other link to it.
             if let rid = m.id {
                 for other in links.values where other !== l && other.status?.id == rid {
@@ -251,13 +282,48 @@ public final class SenderClient: @unchecked Sendable {
         }
     }
 
+    private var targets: [Link] {
+        links.values.filter { $0.session != nil && $0.status?.enabled == true && !excluded.contains($0.key) }
+    }
+
+    /// Receivers to keep in step; empty when off. Those too old to synchronize play on their own.
+    private var syncLinks: [Link] { sync ? targets.filter { $0.status?.need != nil } : [] }
+
+    /// Also carries the schedule for synchronized playback: every device is told, in its own clock,
+    /// when to let the next packet be heard. That moment is set by the device that needs longest.
+    private func ping(_ to: [Link]) {
+        let now = Wire.now()
+        let ready = syncLinks.filter { $0.clocks.count > 2 }
+        var due: Double?
+        if ready.count > 1, let n = nextSend, Double(now) - n < 1_000_000 {
+            let delay = ready.map { $0.status!.need! * 1000 + Double($0.bestClock(now)!.roundTrip) / 2 }.max()!
+            due = n + min(delay, 600_000)
+        }
+        for l in to {
+            var m = PingMessage(name: pairing.name, t: Wire.now())
+            if let due, ready.contains(where: { $0 === l }) {
+                m.frame = Int64(l.frame)
+                m.at = Int64(due) + l.bestClock(now)!.offset
+            }
+            send(.ping, try! JSONEncoder().encode(m), on: l)
+        }
+    }
+
+    private func schedule() {
+        let now = Double(Wire.now())
+        var n = nextSend ?? now
+        n = abs(now - n) > 100_000 ? now : n + (now - n) * 0.002
+        nextSend = n + Double(Wire.framesPerPacket) / Wire.sampleRate * 1e6
+    }
+
     private func packetize(_ data: Data) {
-        let targets = links.values.filter { $0.session != nil && $0.status?.enabled == true && !excluded.contains($0.key) }
+        let targets = targets
         guard !targets.isEmpty else { pcm.removeAll(); return }
         pcm.append(data)
         let size = Wire.framesPerPacket * 4
         while pcm.count >= size {
             let chunk = pcm.prefix(size)
+            schedule()
             // After a second of digital silence stop transmitting to spare the phones' radios.
             quietPackets = chunk.allSatisfy { $0 == 0 } ? quietPackets + 1 : 0
             for l in targets {
