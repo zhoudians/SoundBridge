@@ -41,6 +41,9 @@ sealed class MainWindow : Form
     readonly ToolStripMenuItem updateItem = new() { Visible = false };
     Update? update;
     CancellationTokenSource? updateStop;
+    static readonly string AppVersion = typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
+    /// Shows a device's app version when the pointer rests on it.
+    readonly ToolTip tip = new();
     SenderState state = SenderState.Empty;
     float peak;
     long retryAt;
@@ -89,8 +92,9 @@ sealed class MainWindow : Form
         var buttons = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty };
         buttons.Controls.AddRange([copy, reset]);
         var hint = new Label { Text = L.T("Scan with SoundBridge on your iPhone or iPad. Only let people you trust scan it: they can hear this computer."), AutoSize = true, MaximumSize = new Size(300, 0) };
+        var version = new Label { Text = AppVersion, AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(3, 8, 3, 0) };
         var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(16) };
-        panel.Controls.AddRange([title, detail, level, updateLink, devices, several, sync, sending, mute, stay, login, updates, nameLabel, name, code, hint, buttons, host]);
+        panel.Controls.AddRange([title, detail, level, updateLink, devices, several, sync, sending, mute, stay, login, updates, nameLabel, name, code, hint, buttons, host, version]);
         Controls.Add(panel);
 
         var menu = new ContextMenuStrip();
@@ -100,7 +104,7 @@ sealed class MainWindow : Form
         tray = new NotifyIcon { Icon = new Icon(Icon!, SystemInformation.SmallIconSize), Text = "SoundBridge", ContextMenuStrip = menu, Visible = true };
         tray.DoubleClick += (_, _) => Reveal();
 
-        client = new SenderClient(pairing) { Host = settings.Host };
+        client = new SenderClient(pairing, AppVersion) { Host = settings.Host };
         client.SetExcluded(settings.Excluded);
         client.SetSync(settings.Sync);
         sync.Checked = settings.Sync;
@@ -226,6 +230,7 @@ sealed class MainWindow : Form
     void RenderDevices()
     {
         devices.SuspendLayout();
+        tip.RemoveAll();
         devices.Controls.Clear();
         foreach (var r in state.Receivers)
         {
@@ -238,6 +243,7 @@ sealed class MainWindow : Form
                 settings.Save();
                 client.SetExcluded(settings.Excluded);
             };
+            if (r.Version is { } v) tip.SetToolTip(c, L.T("App version {0}", v));
             devices.Controls.Add(c);
         }
         devices.Visible = state.Receivers.Count > 0;

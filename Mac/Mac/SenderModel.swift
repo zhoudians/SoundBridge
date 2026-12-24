@@ -35,6 +35,7 @@ final class SenderModel {
             client.setPairing(pairing)
         }
     }
+    static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
     static var computerName: String { Host.current().localizedName ?? "Mac" }
     private static func name(_ n: String) -> String {
         let t = n.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -68,7 +69,7 @@ final class SenderModel {
         launchAtLogin = SMAppService.mainApp.status == .enabled
         let identity = IdentityStore.loadOrCreate(name: Self.name(d.string(forKey: "displayName") ?? ""))
         pairing = identity
-        let client = SenderClient(pairing: identity), meter = meter
+        let client = SenderClient(pairing: identity, version: Self.version), meter = meter
         self.client = client
         capture = SystemAudioCapture { pcm, peak in meter.put(peak); client.send(pcm) }
         client.onState = { [weak self] s in
@@ -104,7 +105,7 @@ final class SenderModel {
     private func watchForUpdates() {
         updateTask?.cancel()
         updateTask = nil
-        guard checkUpdates, let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { update = nil; return }
+        guard checkUpdates, let current = Self.version else { update = nil; return }
         updateTask = Task { [weak self] in
             while !Task.isCancelled {
                 var wait = Duration.seconds(24 * 3600)

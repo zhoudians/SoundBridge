@@ -11,7 +11,8 @@ namespace BTMix;
 /// <param name="Id">The device's own ID, or its address if it is too old to report one.</param>
 /// <param name="Enabled">The receiver wants this source.</param>
 /// <param name="Selected">This computer chose to send to it.</param>
-public sealed record ReceiverInfo(string Id, string Name, bool Enabled, bool Selected, double BufferMs, int Lost)
+/// <param name="Version">Version of the app on the device; null if it is too old to say.</param>
+public sealed record ReceiverInfo(string Id, string Name, bool Enabled, bool Selected, double BufferMs, int Lost, string? Version)
 {
     public bool Sending => Enabled && Selected;
 }
@@ -31,7 +32,7 @@ public sealed record SenderState(IReadOnlyList<ReceiverInfo> Receivers, int Unpa
 /// Every receiver gets its own session.
 public sealed class SenderClient : IDisposable
 {
-    sealed record Status(string name, bool enabled, double bufferMs, int lost, string? id, long? t, long? clock, double? need);
+    sealed record Status(string name, bool enabled, double bufferMs, int lost, string? id, long? t, long? clock, double? need, string? ver);
     sealed class Session(ulong id, AesGcm tx, AesGcm rx)
     {
         public readonly ulong Id = id;
@@ -56,6 +57,7 @@ public sealed class SenderClient : IDisposable
     }
 
     volatile Pairing pairing;
+    readonly string? version;
     readonly Socket socket = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
     readonly CancellationTokenSource stop = new();
     readonly Lock gate = new();
@@ -79,9 +81,11 @@ public sealed class SenderClient : IDisposable
     /// each optionally with a port: "192.168.1.5, 192.168.1.6:47801".
     public volatile string Host = "";
 
-    public SenderClient(Pairing p)
+    /// <param name="version">Shown on receivers.</param>
+    public SenderClient(Pairing p, string? version = null)
     {
         pairing = p;
+        this.version = version;
         socket.Bind(new IPEndPoint(IPAddress.Any, 0));
         if (OperatingSystem.IsWindows())  // otherwise an ICMP "unreachable" breaks later receives
             socket.IOControl(unchecked((int)0x9800000C), [0, 0, 0, 0], null);
@@ -213,17 +217,33 @@ public sealed class SenderClient : IDisposable
     /// Call with the gate held.
     void Ping(IEnumerable<Link> to)
     {
-        var ready = SyncLinks().Where(l => l.Clocks.Count > 2).ToList();
+        // A device that just joined first plays on its own for about two seconds, until its clock and needs are known well.
+        var ready = SyncLinks().Where(l => l.Clocks.Count >= 8).ToList();
         double? due = null;
         var now = Now();
         if (ready.Count > 1 && nextSend is { } n && now - n < 1_000_000)
-            due = n + Math.Min(ready.Max(l => l.Status!.need!.Value * 1000 + l.BestClock(now).RoundTrip / 2.0), 600_000);
+            due = n + SettledDelay(ready.Max(l => l.Status!.need!.Value * 1000 + l.BestClock(now).RoundTrip / 2.0), now);
+        else if (ready.Count < 2) groupDelay = null;
         foreach (var l in to.ToList())
         {
             long? frame = null, at = null;
             if (due is { } d && ready.Contains(l)) (frame, at) = ((long)l.Frame, (long)d + l.BestClock(now).Offset);
-            Send(l, PacketType.Ping, JsonSerializer.SerializeToUtf8Bytes(new { name = pairing.Name, t = Now(), frame, at }));
+            Send(l, PacketType.Ping, JsonSerializer.SerializeToUtf8Bytes(new { name = pairing.Name, t = Now(), frame, at, ver = version }));
         }
+    }
+
+    /// The delay (µs) all synchronized devices currently share, and when it was last adjusted; null while fewer than two play.
+    (double Value, long At)? groupDelay;
+
+    /// Every change of the shared delay is one all devices must follow, so it starts with some room to spare,
+    /// rises only when that is used up, and falls too slowly to hear (1 ms per second).
+    double SettledDelay(double needed, long now)
+    {
+        double roomy = Math.Min(needed + 40_000, 600_000), value = roomy;
+        if (groupDelay is { } g && needed <= g.Value)
+            value = Math.Max(Math.Min(g.Value, roomy), g.Value - (now - g.At) / 1000.0);
+        groupDelay = (value, now);
+        return value;
     }
 
     void Schedule()
@@ -375,7 +395,7 @@ public sealed class SenderClient : IDisposable
             var now = Environment.TickCount64;
             var receivers = links.Values.Where(l => l.Session != null && l.Status != null)
                 .GroupBy(l => l.Key).Select(g => g.First())
-                .Select(l => new ReceiverInfo(l.Key, l.Status!.name, l.Status.enabled, !excluded.Contains(l.Key), l.Status.bufferMs, l.Status.lost))
+                .Select(l => new ReceiverInfo(l.Key, l.Status!.name, l.Status.enabled, !excluded.Contains(l.Key), l.Status.bufferMs, l.Status.lost, l.Status.ver))
                 .OrderBy(r => r.Name, StringComparer.CurrentCulture).ThenBy(r => r.Id, StringComparer.Ordinal).ToList();
             var unpaired = links.Values.Count(l => l.Session == null && now - l.LastUnknown < 4000);
             next = new(receivers, unpaired);

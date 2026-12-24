@@ -49,6 +49,7 @@ struct SenderView: View {
                             }
                         }
                         .toggleStyle(.checkbox)
+                        .help(r.version.map { String(localized: "App version \($0)") } ?? "")
                     }
                     if model.state.receivers.count > 1 {
                         Toggle("Play in Sync on All Devices", isOn: $model.sync)
@@ -101,7 +102,11 @@ struct SenderView: View {
                 .padding(.top, 6)
             }
             Divider()
-            Button("Quit") { model.shutdown(); NSApp.terminate(nil) }
+            HStack {
+                Button("Quit") { model.shutdown(); NSApp.terminate(nil) }
+                Spacer()
+                Text(verbatim: SenderModel.version ?? "").font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding(14).frame(width: 300)
         .onChange(of: model.state, initial: true) { _, s in if s.receivers.isEmpty, s.unpaired > 0 { showCode = true } }

@@ -68,6 +68,7 @@ static class L
             "Escanéalo con SoundBridge en tu iPhone o iPad. Muéstralo solo a personas de confianza: podrán oír este ordenador."),
         ["Check for Updates Automatically"] = ("自动检查更新", "アップデートを自動的に確認", "Buscar actualizaciones automáticamente"),
         ["Version {0} is available. Download…"] = ("有新版本 {0}，点此下载…", "バージョン {0} が利用可能です。ダウンロード…", "La versión {0} está disponible. Descargar…"),
+        ["App version {0}"] = ("App 版本 {0}", "アプリのバージョン {0}", "Versión de la app {0}"),
         ["Open"] = ("打开", "開く", "Abrir"),
         ["Quit"] = ("退出", "終了", "Salir"),
         ["Can't capture sound: {0}"] = ("无法采集声音：{0}", "音をキャプチャできません：{0}", "No se puede capturar el sonido: {0}"),

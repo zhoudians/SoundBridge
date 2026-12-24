@@ -15,6 +15,8 @@ public final class SenderClient: @unchecked Sendable {
         public var selected: Bool
         public var bufferMs: Double
         public var lost: Int
+        /// Version of the app on the device; nil if it is too old to say.
+        public var version: String?
         public var sending: Bool { enabled && selected }
     }
 
@@ -55,6 +57,7 @@ public final class SenderClient: @unchecked Sendable {
     }
 
     private var pairing: Pairing
+    private let version: String?
     private let queue = DispatchQueue(label: "btmix.sender", qos: .userInteractive)
     private var browser: NWBrowser?
     private var discovered: [NWEndpoint] = []
@@ -69,13 +72,20 @@ public final class SenderClient: @unchecked Sendable {
     /// When the next audio packet is due to be sent, smoothed: capture delivers in lumps.
     private var nextSend: Double?
 
+    /// The delay (µs) all synchronized devices currently share, and when it was last adjusted; nil while fewer than two play.
+    private var groupDelay: (value: Double, at: Int64)?
+
     private var pcm = Data()
     private var quietPackets = 0
     private var state: State?
     /// Called on an internal queue.
     public var onState: (@Sendable (State) -> Void)?
 
-    public init(pairing: Pairing) { self.pairing = pairing }
+    /// `version` is shown on receivers.
+    public init(pairing: Pairing, version: String? = nil) {
+        self.pairing = pairing
+        self.version = version
+    }
 
     public func start(host: String? = nil, discover: Bool = true, excluded: Set<String> = []) {
         queue.async {
@@ -293,20 +303,32 @@ public final class SenderClient: @unchecked Sendable {
     /// when to let the next packet be heard. That moment is set by the device that needs longest.
     private func ping(_ to: [Link]) {
         let now = Wire.now()
-        let ready = syncLinks.filter { $0.clocks.count > 2 }
+        // A device that just joined first plays on its own for about two seconds, until its clock and needs are known well.
+        let ready = syncLinks.filter { $0.clocks.count >= 8 }
         var due: Double?
         if ready.count > 1, let n = nextSend, Double(now) - n < 1_000_000 {
             let delay = ready.map { $0.status!.need! * 1000 + Double($0.bestClock(now)!.roundTrip) / 2 }.max()!
-            due = n + min(delay, 600_000)
-        }
+            due = n + settledDelay(delay, now)
+        } else if ready.count < 2 { groupDelay = nil }
         for l in to {
             var m = PingMessage(name: pairing.name, t: Wire.now())
+            m.ver = version
             if let due, ready.contains(where: { $0 === l }) {
                 m.frame = Int64(l.frame)
                 m.at = Int64(due) + l.bestClock(now)!.offset
             }
             send(.ping, try! JSONEncoder().encode(m), on: l)
         }
+    }
+
+    /// Every change of the shared delay is one all devices must follow, so it starts with some room to spare,
+    /// rises only when that is used up, and falls too slowly to hear (1 ms per second).
+    private func settledDelay(_ needed: Double, _ now: Int64) -> Double {
+        let roomy = min(needed + 40_000, 600_000)
+        guard let g = groupDelay else { groupDelay = (roomy, now); return roomy }
+        let value = needed > g.value ? roomy : max(min(g.value, roomy), g.value - Double(now - g.at) / 1000)
+        groupDelay = (value, now)
+        return value
     }
 
     private func schedule() {
@@ -353,7 +375,7 @@ public final class SenderClient: @unchecked Sendable {
         for l in links.values {
             if l.session != nil, let m = l.status, seen.insert(l.key).inserted {
                 new.receivers.append(Receiver(id: l.key, name: m.name, enabled: m.enabled, selected: !excluded.contains(l.key),
-                                              bufferMs: m.bufferMs, lost: m.lost))
+                                              bufferMs: m.bufferMs, lost: m.lost, version: m.ver))
             } else if l.session == nil, l.lastUnknown.timeIntervalSinceNow > -3 {
                 new.unpaired += 1
             }

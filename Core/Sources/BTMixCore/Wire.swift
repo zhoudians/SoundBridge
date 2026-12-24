@@ -165,6 +165,8 @@ public struct PingMessage: Codable {
     /// Synchronized playback: `frame` is to be heard when the receiver's clock reads `at`. Absent when not synchronizing.
     public var frame: Int64?
     public var at: Int64?
+    /// Version of the sender app, for display only. Optional: older senders leave it out.
+    public var ver: String?
     public init(name: String, t: Int64? = nil) { self.name = name; self.t = t }
 }
 
@@ -182,6 +184,8 @@ public struct StatusMessage: Codable {
     public var clock: Int64?
     /// How long after a packet arrives this device can have it heard, in ms: its buffer plus its output latency.
     public var need: Double?
+    /// Version of the receiver app, for display only.
+    public var ver: String?
 
     public init(name: String, enabled: Bool, bufferMs: Double, lost: Int, id: String? = nil) {
         self.id = id
