@@ -15,6 +15,7 @@ sealed class Settings
     public bool StayMuted { get; set; }
     /// Keeps several devices in step, at the pace of the slowest.
     public bool Sync { get; set; } = true;
+    public bool CheckUpdates { get; set; } = true;
     public string Host { get; set; } = "";
     /// Shown on the iPhones. Empty uses the computer's name.
     public string Name { get; set; } = "";

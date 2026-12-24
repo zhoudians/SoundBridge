@@ -36,6 +36,11 @@ sealed class MainWindow : Form
     readonly Label several = new() { Text = L.T("One computer can send to several iPhones and iPads."), AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = SystemColors.GrayText, Visible = false };
     /// Shown while several devices are connected.
     readonly CheckBox sync = new() { Text = L.T("Play in Sync on All Devices"), AutoSize = true, Visible = false };
+    /// Shown in the window and the tray menu when a newer version is on GitHub.
+    readonly LinkLabel updateLink = new() { AutoSize = true, MaximumSize = new Size(300, 0), Visible = false };
+    readonly ToolStripMenuItem updateItem = new() { Visible = false };
+    Update? update;
+    CancellationTokenSource? updateStop;
     SenderState state = SenderState.Empty;
     float peak;
     long retryAt;
@@ -57,6 +62,9 @@ sealed class MainWindow : Form
         var mute = Check(L.T("Mute This Computer While Sending"), settings.MuteLocal, v => { settings.MuteLocal = v; settings.Save(); capture!.Stop(); UpdateCapture(); });
         var stay = Check(L.T("Stay Muted After Disconnecting"), settings.StayMuted, v => { settings.StayMuted = v; settings.Save(); UpdateCapture(); });
         var login = Check(L.T("Open at Sign-in"), Settings.LaunchAtLogin, v => Settings.LaunchAtLogin = v);
+        var updates = Check(L.T("Check for Updates Automatically"), settings.CheckUpdates, v => { settings.CheckUpdates = v; settings.Save(); WatchForUpdates(); });
+        updateLink.LinkClicked += (_, _) => OpenUpdate();
+        updateItem.Click += (_, _) => OpenUpdate();
         var host = new TextBox { Width = 300, PlaceholderText = L.T("Can't find a device? Enter its IP address; separate several with commas"), Text = settings.Host };
         host.TextChanged += (_, _) => { client!.Host = settings.Host = host.Text; };
         host.Leave += (_, _) => settings.Save();
@@ -82,10 +90,11 @@ sealed class MainWindow : Form
         buttons.Controls.AddRange([copy, reset]);
         var hint = new Label { Text = L.T("Scan with SoundBridge on your iPhone or iPad. Only let people you trust scan it: they can hear this computer."), AutoSize = true, MaximumSize = new Size(300, 0) };
         var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(16) };
-        panel.Controls.AddRange([title, detail, level, devices, several, sync, sending, mute, stay, login, nameLabel, name, code, hint, buttons, host]);
+        panel.Controls.AddRange([title, detail, level, updateLink, devices, several, sync, sending, mute, stay, login, updates, nameLabel, name, code, hint, buttons, host]);
         Controls.Add(panel);
 
         var menu = new ContextMenuStrip();
+        menu.Items.Add(updateItem);
         menu.Items.Add(L.T("Open"), null, (_, _) => Reveal());
         menu.Items.Add(L.T("Quit"), null, (_, _) => Quit());
         tray = new NotifyIcon { Icon = new Icon(Icon!, SystemInformation.SmallIconSize), Text = "SoundBridge", ContextMenuStrip = menu, Visible = true };
@@ -111,6 +120,47 @@ sealed class MainWindow : Form
         ShowCode();
         Render();
         client.Start();
+        WatchForUpdates();
+    }
+
+    /// Checks right away, then daily; after a failure (no internet yet) again in an hour.
+    async void WatchForUpdates()
+    {
+        updateStop?.Cancel();
+        ShowUpdate(null);
+        if (!settings.CheckUpdates) return;
+        var stop = (updateStop = new()).Token;
+        var current = typeof(MainWindow).Assembly.GetName().Version!;
+        try
+        {
+            while (true)
+            {
+                var wait = TimeSpan.FromDays(1);
+                try
+                {
+                    var found = await Task.Run(() => BTMix.Update.Check(current, stop), stop);
+                    stop.ThrowIfCancellationRequested();
+                    Ui(() => { if (!stop.IsCancellationRequested) ShowUpdate(found); });
+                }
+                catch (Exception) when (!stop.IsCancellationRequested) { wait = TimeSpan.FromHours(1); }
+                await Task.Delay(wait, stop);
+            }
+        }
+        catch (Exception) when (stop.IsCancellationRequested) { }
+    }
+
+    void ShowUpdate(Update? u)
+    {
+        update = u;
+        updateLink.Visible = updateItem.Visible = u != null;
+        if (u != null) updateLink.Text = updateItem.Text = L.T("Version {0} is available. Download…", u.Version);
+    }
+
+    void OpenUpdate()
+    {
+        if (update is not { } u) return;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(u.Page) { UseShellExecute = true }); }
+        catch (System.ComponentModel.Win32Exception) { }  // no browser set up
     }
 
     readonly PictureBox code = new() { Size = new Size(300, 300), SizeMode = PictureBoxSizeMode.Zoom };
@@ -201,6 +251,7 @@ sealed class MainWindow : Form
     void Quit()
     {
         exiting = true;
+        updateStop?.Cancel();
         timer.Stop();
         tray.Visible = false;
         capture.Dispose();

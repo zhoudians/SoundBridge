@@ -66,6 +66,8 @@ static class L
             "用 iPhone 或 iPad 上的 SoundBridge 扫描。只给你信任的人扫，扫过的人能听到这台电脑的声音。",
             "iPhone または iPad の SoundBridge でスキャンしてください。スキャンした人はこのコンピュータの音を聴けるため、信頼できる人にだけ見せてください。",
             "Escanéalo con SoundBridge en tu iPhone o iPad. Muéstralo solo a personas de confianza: podrán oír este ordenador."),
+        ["Check for Updates Automatically"] = ("自动检查更新", "アップデートを自動的に確認", "Buscar actualizaciones automáticamente"),
+        ["Version {0} is available. Download…"] = ("有新版本 {0}，点此下载…", "バージョン {0} が利用可能です。ダウンロード…", "La versión {0} está disponible. Descargar…"),
         ["Open"] = ("打开", "開く", "Abrir"),
         ["Quit"] = ("退出", "終了", "Salir"),
         ["Can't capture sound: {0}"] = ("无法采集声音：{0}", "音をキャプチャできません：{0}", "No se puede capturar el sonido: {0}"),

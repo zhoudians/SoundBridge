@@ -34,6 +34,10 @@ struct SenderView: View {
                 Toggle("Send Sound", isOn: $model.sending).labelsHidden().toggleStyle(.switch)
             }
             ProgressView(value: Double(min(1, sqrt(model.level)))).tint(.green).accessibilityHidden(true)
+            if let u = model.update {
+                Button("Version \(u.version) is available. Download…") { NSWorkspace.shared.open(u.page) }
+                    .buttonStyle(.link)
+            }
             if !model.state.receivers.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Send To").font(.caption).foregroundStyle(.secondary)
@@ -68,6 +72,7 @@ struct SenderView: View {
             Toggle("Mute This Mac While Sending", isOn: $model.muteLocal)
             Toggle("Stay Muted After Disconnecting", isOn: $model.stayMuted).disabled(!model.muteLocal)
             Toggle("Open at Login", isOn: $model.launchAtLogin)
+            Toggle("Check for Updates Automatically", isOn: $model.checkUpdates)
             LabeledContent("Name Shown on Devices") {
                 TextField(SenderModel.computerName, text: $model.displayName)
                     .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)

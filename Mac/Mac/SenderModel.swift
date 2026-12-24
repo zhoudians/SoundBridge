@@ -23,6 +23,9 @@ final class SenderModel {
     var stayMuted: Bool { didSet { save(stayMuted, "stayMuted"); updateCapture() } }
     /// Keeps several devices in step, at the pace of the slowest.
     var sync: Bool { didSet { save(sync, "sync"); client.setSync(sync) } }
+    /// A newer version on GitHub, if one was found.
+    private(set) var update: Update?
+    var checkUpdates: Bool { didSet { save(checkUpdates, "checkUpdates"); watchForUpdates() } }
     var host: String { didSet { UserDefaults.standard.set(host, forKey: "host") } }
     /// Shown on the iPhones. Empty uses the computer's name.
     var displayName: String {
@@ -50,13 +53,15 @@ final class SenderModel {
     @ObservationIgnored private let client: SenderClient
     @ObservationIgnored private let capture: SystemAudioCapture
     @ObservationIgnored private let meter = PeakMeter()
+    @ObservationIgnored private var updateTask: Task<Void, Never>?
 
     init() {
         let d = UserDefaults.standard
-        d.register(defaults: ["muteLocal": true, "sync": true])
+        d.register(defaults: ["muteLocal": true, "sync": true, "checkUpdates": true])
         muteLocal = d.bool(forKey: "muteLocal")
         stayMuted = d.bool(forKey: "stayMuted")
         sync = d.bool(forKey: "sync")
+        checkUpdates = d.bool(forKey: "checkUpdates")
         host = d.string(forKey: "host") ?? ""
         displayName = d.string(forKey: "displayName") ?? ""
         excluded = Set(d.stringArray(forKey: "excluded") ?? [])
@@ -77,6 +82,7 @@ final class SenderModel {
         SystemAudioCapture.onDefaultOutputChange { [weak self] in
             Task { @MainActor in self?.restartCapture() }
         }
+        watchForUpdates()
         Task { [weak self] in
             while let self {
                 let l = self.meter.take()
@@ -93,6 +99,23 @@ final class SenderModel {
         if on { excluded.remove(id) } else { excluded.insert(id) }
         UserDefaults.standard.set(Array(excluded), forKey: "excluded")
         client.setExcluded(excluded)
+    }
+    /// Checks right away, then daily; after a failure (no internet yet) again in an hour.
+    private func watchForUpdates() {
+        updateTask?.cancel()
+        updateTask = nil
+        guard checkUpdates, let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { update = nil; return }
+        updateTask = Task { [weak self] in
+            while !Task.isCancelled {
+                var wait = Duration.seconds(24 * 3600)
+                do {
+                    let found = try await Update.check(current: current)
+                    if Task.isCancelled { return }
+                    self?.update = found
+                } catch { wait = .seconds(3600) }
+                try? await Task.sleep(for: wait)
+            }
+        }
     }
     func applyHost() { client.setHost(host) }
 

@@ -23,5 +23,8 @@
 - Windows（可在 Mac 上编译）：`dotnet publish Windows/Sender -c Release -o build/windows`
 - 测试：`cd Core && swift test`
 
+## 检查更新
+电脑端启动时和之后每天向 GitHub 查询一次有没有新版本，只提示，不会自动下载或安装。可以在窗口里关掉“自动检查更新”。
+
 ## 许可证
 本仓库（电脑端与协议）采用 [MIT](LICENSE) 许可证。iPhone / iPad App 不开源，不在本仓库中。
