@@ -35,8 +35,11 @@ struct SenderView: View {
             }
             ProgressView(value: Double(min(1, sqrt(model.level)))).tint(.green).accessibilityHidden(true)
             if let u = model.update {
-                Button("Version \(u.version) is available. Download…") { NSWorkspace.shared.open(u.page) }
-                    .buttonStyle(.link)
+                switch model.updateStep {
+                case .available: Button("Version \(u.version) is available. Update Now") { model.installUpdate() }.buttonStyle(.link)
+                case .installing: HStack { ProgressView().controlSize(.small); Text("Updating…").foregroundStyle(.secondary) }
+                case .failed: Button("Couldn’t update automatically. Download it…") { NSWorkspace.shared.open(u.page) }.buttonStyle(.link)
+                }
             }
             if !model.state.receivers.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {

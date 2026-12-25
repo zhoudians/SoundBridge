@@ -1,3 +1,4 @@
+import AppKit
 import BTMixCore
 import Foundation
 import Observation
@@ -25,6 +26,8 @@ final class SenderModel {
     var sync: Bool { didSet { save(sync, "sync"); client.setSync(sync) } }
     /// A newer version on GitHub, if one was found.
     private(set) var update: Update?
+    enum UpdateStep { case available, installing, failed }
+    private(set) var updateStep = UpdateStep.available
     var checkUpdates: Bool { didSet { save(checkUpdates, "checkUpdates"); watchForUpdates() } }
     var host: String { didSet { UserDefaults.standard.set(host, forKey: "host") } }
     /// Shown on the iPhones. Empty uses the computer's name.
@@ -105,17 +108,29 @@ final class SenderModel {
     private func watchForUpdates() {
         updateTask?.cancel()
         updateTask = nil
-        guard checkUpdates, let current = Self.version else { update = nil; return }
+        guard checkUpdates, let current = Self.version else { if updateStep != .installing { update = nil }; return }
         updateTask = Task { [weak self] in
             while !Task.isCancelled {
                 var wait = Duration.seconds(24 * 3600)
                 do {
                     let found = try await Update.check(current: current)
                     if Task.isCancelled { return }
-                    self?.update = found
+                    if let self, self.updateStep != .installing, self.update != found { self.update = found; self.updateStep = .available }
                 } catch { wait = .seconds(3600) }
                 try? await Task.sleep(for: wait)
             }
+        }
+    }
+    /// Downloads the new version, swaps it in and restarts. If that fails, the window offers the download page instead.
+    func installUpdate() {
+        guard let u = update, let current = Self.version, updateStep == .available else { return }
+        updateStep = .installing
+        Task {
+            do {
+                try await UpdateInstaller.install(u, over: Bundle.main.bundleURL, current: current)
+                shutdown()
+                NSApplication.shared.terminate(nil)
+            } catch { updateStep = .failed }
         }
     }
     func applyHost() { client.setHost(host) }
@@ -152,32 +167,47 @@ final class SenderModel {
 }
 
 enum IdentityStore {
-    private static let query: [CFString: Any] = [
-        kSecClass: kSecClassGenericPassword, kSecAttrService: "BTMix Sender", kSecAttrAccount: "identity",
-    ]
+    /// macOS shows the service name when it asks for permission to read the item.
+    private static func query(_ service: String) -> [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "identity"]
+    }
+    private static let current = query("SoundBridge Sender")
+    /// Name used up to 0.2.2.
+    private static let old = query("BTMix Sender")
 
     static func loadOrCreate(name: String) -> Pairing {
-        var q = query
-        q[kSecReturnData] = true
-        var out: CFTypeRef?
-        if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data,
-           var p = try? JSONDecoder().decode(Pairing.self, from: d) {
-            p.name = name
-            return p
+        var (status, found) = read(current)
+        var moving = false
+        if status == errSecItemNotFound {
+            (status, found) = read(old)
+            moving = found != nil
         }
-        let p = Pairing.generate(name: name)
-        q = query
-        q[kSecValueData] = try? JSONEncoder().encode(p)
-        SecItemAdd(q as CFDictionary, nil)
+        let p = found.map { var p = $0; p.name = name; return p } ?? Pairing.generate(name: name)
+        if moving {
+            if save(p) { SecItemDelete(old as CFDictionary) }
+        } else if found == nil, [errSecItemNotFound, errSecUserCanceled, errSecAuthFailed].contains(status) {
+            // Nothing stored, or access to the old item was refused. After any other error (such as a locked
+            // keychain) keep the new code for this run only, so the stored one is not lost.
+            save(p)
+        }
         return p
     }
 
-    static func save(_ p: Pairing) {
-        guard let data = try? JSONEncoder().encode(p) else { return }
-        if SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary) == errSecItemNotFound {
-            var q = query
-            q[kSecValueData] = data
-            SecItemAdd(q as CFDictionary, nil)
-        }
+    private static func read(_ query: [CFString: Any]) -> (OSStatus, Pairing?) {
+        var q = query
+        q[kSecReturnData] = true
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        return (status, (out as? Data).flatMap { try? JSONDecoder().decode(Pairing.self, from: $0) })
+    }
+
+    @discardableResult
+    static func save(_ p: Pairing) -> Bool {
+        guard let data = try? JSONEncoder().encode(p) else { return false }
+        let status = SecItemUpdate(current as CFDictionary, [kSecValueData: data] as CFDictionary)
+        guard status == errSecItemNotFound else { return status == errSecSuccess }
+        var q = current
+        q[kSecValueData] = data
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
 }

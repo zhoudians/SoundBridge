@@ -1,12 +1,15 @@
 #if os(macOS)
 import Foundation
 
-/// Looks for a newer sender on GitHub. It only reports one; downloading and installing is up to the user.
+/// A newer regular release of the sender on GitHub. Pre-releases and drafts are never offered.
 public struct Update: Equatable, Sendable {
     public let version: String
-    public let page: URL
+    let tag: String
+    public var page: URL { URL(string: "https://github.com/zhoudians/SoundBridge/releases/tag/\(tag)")! }
+    var image: URL { URL(string: "https://github.com/zhoudians/SoundBridge/releases/download/\(tag)/SoundBridge-Sender-macOS.dmg")! }
 
-    static let feed = URL(string: "https://api.github.com/repos/zhoudians/SoundBridge/releases?per_page=30")!
+    /// GitHub leaves pre-releases and drafts out here, and answers 404 when there is no regular release.
+    static let feed = URL(string: "https://api.github.com/repos/zhoudians/SoundBridge/releases/latest")!
 
     private struct Release: Decodable {
         let tag_name: String
@@ -14,25 +17,28 @@ public struct Update: Equatable, Sendable {
         let prerelease: Bool
     }
 
-    /// The newest release if it is newer than `current`, else nil. Throws when GitHub can't be reached.
+    /// The latest release if it is newer than `current`, else nil. Throws when GitHub can't be reached.
     public static func check(current: String) async throws -> Update? {
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(from: feed)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return try newer(than: current, in: data)
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200: return try newer(than: current, in: data)
+        case 404: return nil
+        default: throw URLError(.badServerResponse)
+        }
     }
 
-    /// Pre-releases count only as long as there is no regular release.
     static func newer(than current: String, in json: Data) throws -> Update? {
-        let all = try JSONDecoder().decode([Release].self, from: json).filter { !$0.draft }
-        let stable = all.filter { !$0.prerelease }
-        let found = (stable.isEmpty ? all : stable).compactMap { r in parse(r.tag_name).map { (r.tag_name, $0) } }
-        guard let mine = parse(current), let best = found.max(by: { $0.1.lexicographicallyPrecedes($1.1) }),
-              mine.lexicographicallyPrecedes(best.1) else { return nil }
+        let r = try JSONDecoder().decode(Release.self, from: json)
+        guard !r.draft, !r.prerelease, isNewer(r.tag_name, than: current) else { return nil }
         // The tag is only digits, dots and perhaps a "v" here, so it is safe in a URL.
-        return Update(version: best.0.hasPrefix("v") ? String(best.0.dropFirst()) : best.0,
-                      page: URL(string: "https://github.com/zhoudians/SoundBridge/releases/tag/\(best.0)")!)
+        return Update(version: r.tag_name.hasPrefix("v") ? String(r.tag_name.dropFirst()) : r.tag_name, tag: r.tag_name)
+    }
+
+    static func isNewer(_ a: String, than b: String) -> Bool {
+        guard let a = parse(a), let b = parse(b) else { return false }
+        return b.lexicographicallyPrecedes(a)
     }
 
     /// "v0.2" -> [0, 2, 0]; nil for anything that is not a plain version.

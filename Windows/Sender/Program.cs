@@ -7,8 +7,11 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        if (args is ["--replace", var old, var target]) { BTMix.Update.Replace(int.Parse(old), target); return; }
         using var single = new Mutex(true, @"Local\BTMixSender", out var first);
         if (!first) { MessageBox.Show(L.T("SoundBridge is already running. Look for its icon in the notification area of the taskbar."), "SoundBridge"); return; }
+        // Left over from an update; may still be in use for a moment, then the next start removes it.
+        try { Directory.Delete(Settings.UpdateFolder, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         ApplicationConfiguration.Initialize();
         using var window = new MainWindow();
         _ = window.Handle;  // BeginInvoke needs a handle even when starting hidden
@@ -40,6 +43,7 @@ sealed class MainWindow : Form
     readonly LinkLabel updateLink = new() { AutoSize = true, MaximumSize = new Size(300, 0), Visible = false };
     readonly ToolStripMenuItem updateItem = new() { Visible = false };
     Update? update;
+    bool updating, updateFailed;
     CancellationTokenSource? updateStop;
     static readonly string AppVersion = typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
     /// Shows a device's app version when the pointer rests on it.
@@ -155,14 +159,40 @@ sealed class MainWindow : Form
 
     void ShowUpdate(Update? u)
     {
+        if (updating) return;
+        if (u != update) updateFailed = false;
         update = u;
-        updateLink.Visible = updateItem.Visible = u != null;
-        if (u != null) updateLink.Text = updateItem.Text = L.T("Version {0} is available. Download…", u.Version);
+        RenderUpdate();
     }
 
-    void OpenUpdate()
+    void RenderUpdate()
     {
-        if (update is not { } u) return;
+        updateLink.Visible = updateItem.Visible = update != null;
+        updateLink.Enabled = updateItem.Enabled = !updating;
+        if (update is { } u)
+            updateLink.Text = updateItem.Text = updating ? L.T("Updating…")
+                : updateFailed ? L.T("Couldn't update automatically. Download it…") : L.T("Version {0} is available. Update now", u.Version);
+    }
+
+    /// Downloads the new version, swaps it in and restarts. If that fails, the link leads to the download page instead.
+    async void OpenUpdate()
+    {
+        if (update is not { } u || updating) return;
+        if (!updateFailed)
+        {
+            updating = true;
+            RenderUpdate();
+            try
+            {
+                await Task.Run(() => u.Install(Environment.ProcessPath!, Settings.UpdateFolder));
+                if (!exiting) Quit();
+                return;
+            }
+            catch (Exception) { updateFailed = true; }
+            updating = false;
+            if (!exiting) RenderUpdate();
+            return;
+        }
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(u.Page) { UseShellExecute = true }); }
         catch (System.ComponentModel.Win32Exception) { }  // no browser set up
     }

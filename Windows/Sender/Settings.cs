@@ -11,6 +11,9 @@ sealed class Settings
     static string File_ => Path.Combine(Folder, "settings.json");
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
+    /// Holds a downloaded update until it has replaced the exe.
+    public static string UpdateFolder => Path.Combine(Folder, "update");
+
     public bool MuteLocal { get; set; } = true;
     public bool StayMuted { get; set; }
     /// Keeps several devices in step, at the pace of the slowest.
